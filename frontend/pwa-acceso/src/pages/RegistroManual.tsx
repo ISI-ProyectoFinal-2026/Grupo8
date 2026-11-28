@@ -6,9 +6,17 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useConexion } from '@/hooks/useConexion';
+import {
+  describirPrecio,
+  esPorUnidad,
+  validarCantidadParaTipo,
+  validarNochesParaTipo,
+} from '@/lib/tiposReserva';
+import { MAX_NOCHES } from '@/lib/validaciones';
 import { validarAccesoQR } from '@/services/accessValidationService';
 import { MENSAJE_QR_FUERA_DE_FECHA } from '@/utils/vigenciaQR';
 import { dbService } from '@/services/dbService';
+import { calcularMontoManual } from '@/utils/montoManual';
 
 /** Lo que muestra la confirmación (pantalla 4 del documento). */
 interface IngresoRegistrado {
@@ -26,13 +34,26 @@ const FORMULARIO_VACIO = {
   acompanantes: 0,
   tipo: TIPO_ESPONTANEO,
   codigo: '', // texto del QR de la reserva; solo se pide en "Manual con Reserva"
+  tipoReservaId: '', // tipo de reserva elegido; solo sin reserva y con los tipos ya descargados (29.2)
+  noches: '0',
   monto: '',
+  montoEditado: false, // el guardia cambió el monto a mano: deja de recalcularse solo
 };
+
+// Si cambia alguno de estos, el monto calculado se vuelve a mostrar
+const CAMPOS_QUE_CAMBIAN_EL_MONTO: string[] = [
+  'tipo',
+  'tipoReservaId',
+  'noches',
+  'acompanantes',
+];
 
 /**
  * Registro manual de la app del guardia (/acceso/manual), con cobro en efectivo.
  * Con "Manual con Reserva" se pide el código del QR: se verifica con la clave pública del
  * dispositivo (sirve sin conexión) y el ingreso queda vinculado a esa reserva (29.1).
+ * Sin reserva se elige el tipo y las noches, y el monto se calcula solo con los precios
+ * guardados en el dispositivo; el guardia lo puede corregir (29.2).
  * Tiene dos vistas en el mismo componente: el formulario y, al guardar, la confirmación
  * con el ID local. No es otra ruta a propósito: si se recarga o se vuelve atrás, aparece
  * el formulario vacío y no una confirmación de un ingreso que ya quedó guardado.
@@ -58,6 +79,29 @@ export default function RegistroManual() {
     cupo?.capacidad != null && cupo.ocupacion >= cupo.capacidad;
   const conReserva = form.tipo === TIPO_CON_RESERVA;
 
+  // Tipos de reserva guardados en el dispositivo. undefined = todavía leyendo; vacío = nunca se descargaron
+  const tipos = useLiveQuery(() => dbService.obtenerTiposReserva(), []);
+  const hayTipos = (tipos?.length ?? 0) > 0;
+  const sinTiposDescargados = tipos !== undefined && tipos.length === 0;
+  const usaTipos = !conReserva && hayTipos;
+  const tipoElegido = usaTipos
+    ? tipos?.find((tipo) => tipo.id === form.tipoReservaId)
+    : undefined;
+  const personasSinReserva = form.acompanantes + 1;
+  const montoCalculado =
+    tipoElegido && validarNochesParaTipo(form.noches, tipoElegido) === null
+      ? calcularMontoManual(
+          tipoElegido,
+          personasSinReserva,
+          Number(form.noches)
+        )
+      : null;
+  // Mientras el guardia no lo toque, el monto es el calculado
+  const montoMostrado =
+    !form.montoEditado && montoCalculado !== null
+      ? String(montoCalculado)
+      : form.monto;
+
   // Al cambiar de vista, el foco va al título de la confirmación: el lector la anuncia
   // y el foco no queda perdido en el botón "Guardar ingreso", que ya no existe
   useEffect(() => {
@@ -67,7 +111,28 @@ export default function RegistroManual() {
   const cambiar = <K extends keyof typeof FORMULARIO_VACIO>(
     campo: K,
     valor: (typeof FORMULARIO_VACIO)[K]
-  ) => setForm((actual) => ({ ...actual, [campo]: valor }));
+  ) =>
+    setForm((actual) => ({
+      ...actual,
+      [campo]: valor,
+      ...(CAMPOS_QUE_CAMBIAN_EL_MONTO.includes(campo)
+        ? { montoEditado: false }
+        : {}),
+    }));
+
+  // Una cabaña se reserva por al menos una noche: al elegirla, las noches no pueden quedar en 0
+  const elegirTipoReserva = (id: string) => {
+    const tipo = tipos?.find((t) => t.id === id);
+    setForm((actual) => ({
+      ...actual,
+      tipoReservaId: id,
+      montoEditado: false,
+      noches:
+        tipo && esPorUnidad(tipo) && Number(actual.noches) < 1
+          ? '1'
+          : actual.noches,
+    }));
+  };
 
   const guardar = async (evento: FormEvent) => {
     evento.preventDefault();
@@ -77,8 +142,22 @@ export default function RegistroManual() {
       setError('Completá el DNI y el nombre del visitante.');
       return;
     }
-    const monto = Number(form.monto);
-    if (form.monto.trim() === '' || !Number.isFinite(monto) || monto < 0) {
+    if (usaTipos) {
+      if (!tipoElegido) {
+        setError('Elegí el tipo de reserva.');
+        return;
+      }
+      const errorTipo =
+        validarNochesParaTipo(form.noches, tipoElegido) ??
+        validarCantidadParaTipo(String(personasSinReserva), tipoElegido);
+      if (errorTipo) {
+        setError(errorTipo);
+        return;
+      }
+    }
+
+    const monto = Number(montoMostrado);
+    if (montoMostrado.trim() === '' || !Number.isFinite(monto) || monto < 0) {
       setError('Ingresá el monto cobrado (0 si no se cobró nada).');
       return;
     }
@@ -311,6 +390,55 @@ export default function RegistroManual() {
             </p>
           </div>
         )}
+        {!conReserva && sinTiposDescargados && (
+          <p
+            role="status"
+            className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900"
+          >
+            Este dispositivo todavía no descargó los tipos de reserva. Conectate
+            a Internet una vez para descargarlos; mientras tanto, ingresá el
+            monto a mano.
+          </p>
+        )}
+        {usaTipos && (
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-2">
+              <Label htmlFor="manual-tipo-reserva" className="text-base">
+                Tipo de reserva
+              </Label>
+              <select
+                id="manual-tipo-reserva"
+                value={form.tipoReservaId}
+                onChange={(e) => elegirTipoReserva(e.target.value)}
+                className="flex h-12 w-full rounded-xl border border-input bg-white px-3 text-base shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <option value="">Elegí un tipo…</option>
+                {tipos?.map((tipo) => (
+                  <option key={tipo.id} value={tipo.id}>
+                    {tipo.nombre} ({describirPrecio(tipo)})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="manual-noches" className="text-base">
+                {tipoElegido && esPorUnidad(tipoElegido)
+                  ? `Noches (mín. 1, máx. ${MAX_NOCHES})`
+                  : `Noches (0 = pasa el día, máx. ${MAX_NOCHES})`}
+              </Label>
+              <Input
+                id="manual-noches"
+                type="number"
+                inputMode="numeric"
+                min={tipoElegido && esPorUnidad(tipoElegido) ? 1 : 0}
+                max={MAX_NOCHES}
+                value={form.noches}
+                onChange={(e) => cambiar('noches', e.target.value)}
+                className="h-12 text-base"
+              />
+            </div>
+          </div>
+        )}
         <div className="space-y-2">
           <Label htmlFor="manual-monto" className="text-base">
             Monto cobrado en efectivo ($)
@@ -321,12 +449,27 @@ export default function RegistroManual() {
             min="0"
             step="0.01"
             inputMode="decimal"
-            value={form.monto}
-            onChange={(e) => cambiar('monto', e.target.value)}
+            value={montoMostrado}
+            onChange={(e) =>
+              setForm((actual) => ({
+                ...actual,
+                monto: e.target.value,
+                montoEditado: true,
+              }))
+            }
+            aria-describedby={
+              montoCalculado !== null ? 'ayuda-monto' : undefined
+            }
             placeholder="0.00"
             className="h-12 text-base"
             required
           />
+          {montoCalculado !== null && (
+            <p id="ayuda-monto" className="text-sm text-muted-foreground">
+              Monto calculado según el tipo, las personas y las noches. Podés
+              cambiarlo si hace falta.
+            </p>
+          )}
         </div>
 
         {error && (
