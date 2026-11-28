@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const VALIDO = {
@@ -52,6 +53,27 @@ describe('Pantalla Contacto (31.5)', () => {
       );
       expect(screen.getByText('Ruta 40 km 10, Mendoza')).toBeTruthy();
       expect(document.body.textContent).not.toContain('somosqamp@gmail.com');
+    });
+
+    it('el teléfono es el mismo que muestra el pie de la web', async () => {
+      vi.stubEnv('VITE_CAMPING_TELEFONO', '+54 9 260 412-3456');
+      vi.resetModules();
+      const { default: Contacto } = await import('./Contacto');
+      const { Footer } = await import('@/components/layout/Footer');
+      render(
+        <MemoryRouter>
+          <Contacto />
+          <Footer />
+        </MemoryRouter>
+      );
+
+      const enlaces = screen.getAllByRole('link', { name: '+54 9 260 412-3456' });
+
+      expect(enlaces).toHaveLength(2);
+      expect(enlaces.map((e) => e.getAttribute('href'))).toEqual([
+        'tel:+549260412-3456',
+        'tel:+549260412-3456',
+      ]);
     });
 
     it('lo que no está configurado no se muestra, y no queda ningún [COMPLETAR]', async () => {
