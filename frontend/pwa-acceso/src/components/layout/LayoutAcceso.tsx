@@ -7,6 +7,7 @@ import { useConexion } from '@/hooks/useConexion';
 import { useFocoAlCambiarDePantalla } from '@/hooks/useFocoAlCambiarDePantalla';
 import { cn } from '@/lib/utils';
 import { syncService } from '@/services/syncService';
+import { sincronizarTiposReserva } from '@/services/tiposReservaOffline';
 import { BarraNavegacionInferior, SECCIONES_ACCESO } from './BarraNavegacionInferior';
 
 /** Texto del contador. Vacío mientras se hace la primera lectura de IndexedDB. */
@@ -34,6 +35,17 @@ export function LayoutAcceso() {
   // aunque el guardia esté en Historial o en Registro manual cuando vuelve la red
   useEffect(() => {
     syncService.iniciarBackgroundSync();
+  }, []);
+
+  // Los tipos de reserva y sus precios se guardan en el dispositivo para calcular el monto del
+  // registro manual (29.2): se descargan al abrir la app y cada vez que vuelve la red
+  useEffect(() => {
+    const descargar = () => {
+      if (navigator.onLine) void sincronizarTiposReserva();
+    };
+    descargar();
+    window.addEventListener('online', descargar);
+    return () => window.removeEventListener('online', descargar);
   }, []);
 
   const titulo = SECCIONES_ACCESO.find((s) => s.ruta === pathname)?.titulo ?? 'Escáner';

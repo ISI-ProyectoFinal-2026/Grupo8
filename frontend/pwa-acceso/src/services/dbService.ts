@@ -1,4 +1,5 @@
 import { db, type HistorialIngreso } from '../db/db';
+import type { TipoReserva } from '../lib/tiposReserva';
 import type { IJwtPayload } from '../types/security';
 import { generarJti } from '../utils/jti';
 
@@ -104,6 +105,17 @@ export const dbService = {
 
   async guardarCapacidadMaxima(capacidad: number): Promise<void> {
     await db.configuracion.put({ clave: 'capacidad_maxima', valor: String(capacidad) });
+  },
+
+  /** Tipos de reserva activos con sus precios, para calcular el monto del registro manual sin conexión (29.2). */
+  async guardarTiposReserva(tipos: TipoReserva[]): Promise<void> {
+    await db.configuracion.put({ clave: 'tipos_reserva', valor: tipos });
+  },
+
+  /** Los tipos guardados en el dispositivo; vacío si todavía no se descargaron. */
+  async obtenerTiposReserva(): Promise<TipoReserva[]> {
+    const config = await db.configuracion.get('tipos_reserva');
+    return Array.isArray(config?.valor) ? (config.valor as TipoReserva[]) : [];
   },
 
   // ==========================================
