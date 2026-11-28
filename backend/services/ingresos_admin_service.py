@@ -12,10 +12,10 @@ from sqlalchemy import case, exists, func
 from sqlalchemy.orm import Session
 
 from core.tiempo import limites_dias_negocio
-from models.ingreso_fisico import IngresoFisico, TipoIngresoEnum
+from models.ingreso_fisico import FormaPagoEnum, IngresoFisico, TipoIngresoEnum
 from models.reserva import Reserva
 from models.user import User
-from schemas.ingresos_admin import IngresoAdmin, TipoIngresoAdmin
+from schemas.ingresos_admin import FormaPagoAdmin, IngresoAdmin, TipoIngresoAdmin
 from schemas.reserva import TipoClienteEnum
 from services.reservas_admin_service import es_reserva_de_socio
 
@@ -25,6 +25,11 @@ MAX_DIAS_RANGO = 92
 _TIPO_INGRESO = {
     TipoIngresoEnum.WEB: TipoIngresoAdmin.web,
     TipoIngresoEnum.ESPONTANEO: TipoIngresoAdmin.manual,
+}
+
+_FORMA_PAGO = {
+    FormaPagoEnum.EFECTIVO: FormaPagoAdmin.efectivo,
+    FormaPagoEnum.TRANSFERENCIA: FormaPagoAdmin.transferencia,
 }
 
 
@@ -79,6 +84,7 @@ def listar_ingresos(
             personas=ingreso.personas,
             tipo_cliente=TipoClienteEnum.socio if es_socio else TipoClienteEnum.visitante,
             tipo_ingreso=_TIPO_INGRESO[ingreso.tipo_ingreso],
+            forma_pago=_FORMA_PAGO.get(ingreso.forma_pago),
         )
         for ingreso, es_socio in filas
     ]

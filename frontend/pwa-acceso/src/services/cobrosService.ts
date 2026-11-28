@@ -3,6 +3,7 @@ const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 export interface CobrosDia {
   fecha: string; // AAAA-MM-DD, día de Buenos Aires
   efectivo: number;
+  transferencia: number;
   mercado_pago: number;
   total: number;
 }
@@ -11,6 +12,7 @@ export interface ResumenCobros {
   desde: string;
   hasta: string;
   total_efectivo: number;
+  total_transferencia: number;
   total_mercado_pago: number;
   total: number;
   dias: CobrosDia[];
@@ -53,7 +55,8 @@ export async function obtenerResumenCobros(
 
 export function mensajeDeError(error: unknown): string {
   if (error instanceof CobrosApiError) {
-    if (error.status === 401) return 'Tu sesión venció. Volvé a iniciar sesión.';
+    if (error.status === 401)
+      return 'Tu sesión venció. Volvé a iniciar sesión.';
     if (error.status === 403) return 'No tenés permisos para ver los cobros.';
     return error.message;
   }

@@ -55,7 +55,7 @@ function completar({
   fireEvent.change(screen.getByLabelText('Acompañantes'), {
     target: { value: acompanantes },
   });
-  fireEvent.change(screen.getByLabelText(/Monto cobrado en efectivo/), {
+  fireEvent.change(screen.getByLabelText(/Monto cobrado/), {
     target: { value: monto },
   });
 }
@@ -249,7 +249,7 @@ describe('Registro manual con reserva: pedir el código del QR (29.1)', () => {
         target: { value: codigo },
       });
     }
-    fireEvent.change(screen.getByLabelText(/Monto cobrado en efectivo/), {
+    fireEvent.change(screen.getByLabelText(/Monto cobrado/), {
       target: { value: monto },
     });
   }

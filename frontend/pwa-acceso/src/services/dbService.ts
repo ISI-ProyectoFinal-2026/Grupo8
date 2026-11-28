@@ -1,4 +1,5 @@
 import { db, type HistorialIngreso } from '../db/db';
+import { FORMA_PAGO_POR_DEFECTO, type FormaPago } from '../lib/formaPago';
 import type { TipoReserva } from '../lib/tiposReserva';
 import type { IJwtPayload } from '../types/security';
 import { generarJti } from '../utils/jti';
@@ -220,7 +221,8 @@ export const dbService = {
     nombre: string,
     acompanantes: number,
     tipoVisita: string,
-    montoCobrado = 0
+    montoCobrado = 0,
+    formaPago: FormaPago = FORMA_PAGO_POR_DEFECTO
   ): Promise<string> {
     // El id se genera una sola vez acá y queda guardado, así los reintentos mandan siempre el mismo
     const jti = generarJti('manual');
@@ -232,6 +234,7 @@ export const dbService = {
       tipo_visita: tipoVisita, // lo que elige el guardia en el formulario
       cantidad_personas: acompanantes + 1,
       monto_cobrado: Math.round(montoCobrado * 100) / 100,
+      forma_pago: formaPago,
       typ: 'manual'
     };
   
@@ -268,7 +271,8 @@ export const dbService = {
     dni: string,
     nombre: string,
     qr: IJwtPayload,
-    montoCobrado = 0
+    montoCobrado = 0,
+    formaPago: FormaPago = FORMA_PAGO_POR_DEFECTO
   ): Promise<string> {
     if (await this.reservaYaIngreso(qr.reserva_id)) {
       throw new Error('RESERVA_YA_INGRESADA: Esta reserva ya fue ingresada.');
@@ -282,6 +286,7 @@ export const dbService = {
       reserva_id: String(qr.reserva_id),
       cantidad_personas: qr.cantidad_personas,
       monto_cobrado: Math.round(montoCobrado * 100) / 100,
+      forma_pago: formaPago,
       typ: 'manual',
     };
 

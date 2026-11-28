@@ -14,6 +14,11 @@ class TipoIngresoAdmin(str, enum.Enum):
     manual = "manual"
 
 
+class FormaPagoAdmin(str, enum.Enum):
+    efectivo = "efectivo"
+    transferencia = "transferencia"
+
+
 class IngresoAdmin(BaseModel):
     """Una fila del historial de ingresos del panel."""
 
@@ -25,6 +30,8 @@ class IngresoAdmin(BaseModel):
     personas: int
     tipo_cliente: TipoClienteEnum
     tipo_ingreso: TipoIngresoAdmin
+    # None en los ingresos con QR: no cobran nada
+    forma_pago: Optional[FormaPagoAdmin] = None
 
 
 class IngresosPaginados(BaseModel):

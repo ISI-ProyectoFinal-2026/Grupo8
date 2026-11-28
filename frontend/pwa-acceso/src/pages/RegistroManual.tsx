@@ -7,6 +7,12 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useConexion } from '@/hooks/useConexion';
 import {
+  ETIQUETA_FORMA_PAGO,
+  FORMA_PAGO_POR_DEFECTO,
+  normalizarFormaPago,
+  type FormaPago,
+} from '@/lib/formaPago';
+import {
   describirPrecio,
   esPorUnidad,
   validarCantidadParaTipo,
@@ -23,6 +29,7 @@ interface IngresoRegistrado {
   idLocal: string;
   personas: number;
   monto: number;
+  formaPago: FormaPago;
 }
 
 const TIPO_ESPONTANEO = 'Espontaneo';
@@ -37,6 +44,7 @@ const FORMULARIO_VACIO = {
   tipoReservaId: '', // tipo de reserva elegido; solo sin reserva y con los tipos ya descargados (29.2)
   noches: '0',
   monto: '',
+  formaPago: FORMA_PAGO_POR_DEFECTO, // cómo pagó el visitante (29.3)
   montoEditado: false, // el guardia cambió el monto a mano: deja de recalcularse solo
 };
 
@@ -193,7 +201,8 @@ export default function RegistroManual() {
           form.dni.trim(),
           form.nombre.trim(),
           validacion.payload,
-          monto
+          monto,
+          form.formaPago
         );
         // La cantidad de personas la define la reserva
         personas = validacion.payload.cantidad_personas;
@@ -203,11 +212,12 @@ export default function RegistroManual() {
           form.nombre.trim(),
           form.acompanantes,
           form.tipo,
-          monto
+          monto,
+          form.formaPago
         );
       }
 
-      setRegistrado({ idLocal, personas, monto });
+      setRegistrado({ idLocal, personas, monto, formaPago: form.formaPago });
       setForm(FORMULARIO_VACIO);
     } catch (e) {
       const mensaje = e instanceof Error ? e.message : String(e);
@@ -261,6 +271,12 @@ export default function RegistroManual() {
               <dt className="text-muted-foreground">Monto cobrado</dt>
               <dd className="font-semibold text-foreground">
                 ${registrado.monto.toFixed(2)}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt className="text-muted-foreground">Forma de pago</dt>
+              <dd className="font-semibold text-foreground">
+                {ETIQUETA_FORMA_PAGO[registrado.formaPago]}
               </dd>
             </div>
           </dl>
@@ -441,7 +457,7 @@ export default function RegistroManual() {
         )}
         <div className="space-y-2">
           <Label htmlFor="manual-monto" className="text-base">
-            Monto cobrado en efectivo ($)
+            Monto cobrado ($)
           </Label>
           <Input
             id="manual-monto"
@@ -470,6 +486,26 @@ export default function RegistroManual() {
               cambiarlo si hace falta.
             </p>
           )}
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="manual-forma-pago" className="text-base">
+            Forma de pago
+          </Label>
+          <select
+            id="manual-forma-pago"
+            value={form.formaPago}
+            onChange={(e) =>
+              cambiar('formaPago', normalizarFormaPago(e.target.value))
+            }
+            className="flex h-12 w-full rounded-xl border border-input bg-white px-3 text-base shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {(Object.keys(ETIQUETA_FORMA_PAGO) as FormaPago[]).map((forma) => (
+              <option key={forma} value={forma}>
+                {ETIQUETA_FORMA_PAGO[forma]}
+              </option>
+            ))}
+          </select>
         </div>
 
         {error && (

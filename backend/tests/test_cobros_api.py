@@ -14,7 +14,7 @@ from core.database import Base, SessionLocal, engine, get_db
 from core.dependencies import get_current_user
 from core.tiempo import a_zona_negocio
 from main import app
-from models.ingreso_fisico import IngresoFisico, TipoIngresoEnum
+from models.ingreso_fisico import FormaPagoEnum, IngresoFisico, TipoIngresoEnum
 from models.pago import Pago
 from models.user import RoleEnum, User
 
@@ -102,8 +102,12 @@ def db_aislada() -> Iterator[Session]:
         conexion.close()
 
 
-def _efectivo(db: Session, monto: Optional[str], cuando: str) -> None:
-    """Ingreso manual cobrado en efectivo. `cuando` es un ISO con zona."""
+def _efectivo(db: Session, monto: Optional[str], cuando: str,
+              forma_pago: Optional[FormaPagoEnum] = None) -> None:
+    """
+    Ingreso manual con cobro. `cuando` es un ISO con zona. Sin forma de pago se comporta como
+    un ingreso anterior a la 29.3, que cuenta como efectivo.
+    """
     db.add(IngresoFisico(
         jti=f"manual-{uuid.uuid4()}",
         dispositivo_id="dispositivo-test",
@@ -114,6 +118,7 @@ def _efectivo(db: Session, monto: Optional[str], cuando: str) -> None:
         monto_cobrado=Decimal(monto) if monto is not None else None,
         nombre="Visitante Cobros",
         dni="30123456",
+        forma_pago=forma_pago,
     ))
     db.flush()
 
@@ -152,6 +157,7 @@ def test_sin_cobros_devuelve_ceros_y_todos_los_dias_del_rango(db_aislada, tokens
     data = _consultar(tokens["ADMIN"], "2026-11-01", "2026-11-03")
 
     assert data["total_efectivo"] == 0
+    assert data["total_transferencia"] == 0
     assert data["total_mercado_pago"] == 0
     assert data["total"] == 0
     assert [dia["fecha"] for dia in data["dias"]] == ["2026-11-01", "2026-11-02", "2026-11-03"]
@@ -172,6 +178,35 @@ def test_suma_el_efectivo_de_los_ingresos_manuales_por_dia(db_aislada, tokens):
     assert dias["2026-11-04"]["efectivo"] == 2000
     assert data["total_efectivo"] == 7500.50
     assert data["total_mercado_pago"] == 0
+
+
+def test_las_transferencias_se_suman_aparte_y_no_como_efectivo(db_aislada, tokens):
+    _efectivo(db_aislada, "1000", "2026-11-03T10:00:00-03:00", FormaPagoEnum.EFECTIVO)
+    _efectivo(db_aislada, "2500.50", "2026-11-03T11:00:00-03:00", FormaPagoEnum.TRANSFERENCIA)
+    _efectivo(db_aislada, "4000", "2026-11-04T09:00:00-03:00", FormaPagoEnum.TRANSFERENCIA)
+    _pago(db_aislada, "10000", aprobado="2026-11-03T15:00:00-03:00")
+
+    data = _consultar(tokens["ADMIN"], "2026-11-03", "2026-11-04")
+    dias = _por_fecha(data)
+
+    assert dias["2026-11-03"] == {
+        "fecha": "2026-11-03", "efectivo": 1000, "transferencia": 2500.50, "mercado_pago": 10000, "total": 13500.50,
+    }
+    assert dias["2026-11-04"]["transferencia"] == 4000
+    assert dias["2026-11-04"]["efectivo"] == 0
+    assert data["total_efectivo"] == 1000
+    assert data["total_transferencia"] == 6500.50
+    assert data["total_mercado_pago"] == 10000
+    assert data["total"] == 17500.50
+
+
+def test_un_ingreso_manual_sin_forma_de_pago_cuenta_como_efectivo(db_aislada, tokens):
+    _efectivo(db_aislada, "700", "2026-11-03T10:00:00-03:00", None)
+
+    data = _consultar(tokens["ADMIN"], "2026-11-03", "2026-11-03")
+
+    assert data["total_efectivo"] == 700
+    assert data["total_transferencia"] == 0
 
 
 def test_solo_cuenta_los_pagos_aprobados_de_mercado_pago(db_aislada, tokens):
@@ -232,7 +267,9 @@ def test_totales_por_medio_de_pago_y_por_dia(db_aislada, tokens):
     data = _consultar(tokens["ADMIN"], "2026-11-03", "2026-11-04")
     dias = _por_fecha(data)
 
-    assert dias["2026-11-03"] == {"fecha": "2026-11-03", "efectivo": 2000, "mercado_pago": 15000, "total": 17000}
+    assert dias["2026-11-03"] == {
+        "fecha": "2026-11-03", "efectivo": 2000, "transferencia": 0, "mercado_pago": 15000, "total": 17000,
+    }
     assert dias["2026-11-04"]["total"] == 5000.25
     assert data["total_efectivo"] == 2000
     assert data["total_mercado_pago"] == 20000.25

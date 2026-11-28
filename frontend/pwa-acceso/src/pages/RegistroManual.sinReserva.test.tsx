@@ -52,7 +52,7 @@ function mostrar() {
 }
 
 const campoMonto = () =>
-  screen.getByLabelText(/Monto cobrado en efectivo/) as HTMLInputElement;
+  screen.getByLabelText(/Monto cobrado/) as HTMLInputElement;
 
 function completarVisitante(acompanantes = '1') {
   fireEvent.change(screen.getByLabelText('DNI / Pasaporte'), {

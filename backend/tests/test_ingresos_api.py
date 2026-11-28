@@ -9,7 +9,7 @@ from core.tiempo import hoy_negocio
 from models.user import User
 from models.reserva import Reserva, EstadoPagoEnum, EstadoReservaEnum
 from services.camping_service import obtener_o_crear_camping
-from models.ingreso_fisico import IngresoFisico, TipoIngresoEnum
+from models.ingreso_fisico import FormaPagoEnum, IngresoFisico, TipoIngresoEnum
 from models.conflictos import ConflictosSincronizacion
 from decimal import Decimal
 from typing import Optional
@@ -274,6 +274,63 @@ def test_bulk_sync_lote_mixto_guarda_los_validos_y_reporta_el_invalido():
         assert por_jti[manual["jti"]].dni == "30123456"
     finally:
         db.close()
+
+
+# ---------- Forma de pago del ingreso manual (29.3) ----------
+
+def _forma_pago_guardada(jti: str):
+    db = SessionLocal()
+    try:
+        return db.query(IngresoFisico).filter(IngresoFisico.jti == jti).one().forma_pago
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize("enviada,esperada", [
+    ("EFECTIVO", FormaPagoEnum.EFECTIVO),
+    ("TRANSFERENCIA", FormaPagoEnum.TRANSFERENCIA),
+])
+def test_bulk_sync_guarda_la_forma_de_pago_del_ingreso_manual(enviada, esperada):
+    manual = _item_manual(forma_pago=enviada)
+
+    response = client.post(URL_SYNC, json={"ingresos": [manual]})
+
+    assert response.status_code == 200
+    assert response.json()["procesados"] == 1
+    assert _forma_pago_guardada(manual["jti"]) == esperada
+
+
+def test_bulk_sync_manual_sin_forma_de_pago_se_guarda_como_efectivo():
+    # Los ingresos que ya estaban en la cola de una PWA anterior no traen forma_pago
+    manual = _item_manual()
+    assert "forma_pago" not in manual
+
+    response = client.post(URL_SYNC, json={"ingresos": [manual]})
+
+    assert response.json()["procesados"] == 1
+    assert _forma_pago_guardada(manual["jti"]) == FormaPagoEnum.EFECTIVO
+
+
+def test_bulk_sync_forma_de_pago_invalida_va_a_errores_sin_frenar_el_lote():
+    valido = _item_manual(forma_pago="TRANSFERENCIA")
+    invalido = _item_manual(forma_pago="CHEQUE")
+
+    data = client.post(URL_SYNC, json={"ingresos": [valido, invalido]}).json()
+
+    assert data["procesados"] == 1
+    assert data["sincronizados_jti"] == [valido["jti"]]
+    assert len(data["errores"]) == 1
+    assert data["errores"][0]["jti"] == invalido["jti"]
+    assert "forma_pago" in data["errores"][0]["motivo"]
+
+
+def test_bulk_sync_el_ingreso_con_qr_no_guarda_forma_de_pago():
+    reserva_id = _crear_reserva_de_prueba()
+    qr = _item_qr(reserva_id)
+
+    client.post(URL_SYNC, json={"ingresos": [qr]})
+
+    assert _forma_pago_guardada(qr["jti"]) is None
 
 
 def test_bulk_sync_reenviar_el_mismo_manual_no_lo_duplica():

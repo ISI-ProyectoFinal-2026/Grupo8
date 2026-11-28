@@ -1,4 +1,5 @@
 import { AUTH_EXPIRED_EVENT, leerTokenGuardia, type DetalleSesionVencida } from '@/context/AuthContext';
+import { normalizarFormaPago, type FormaPago } from '../lib/formaPago';
 import { dbService } from './dbService';
 import { obtenerDispositivoId } from '../utils/dispositivo';
 
@@ -32,6 +33,7 @@ interface IngresoQRPayload extends IngresoBase {
 interface IngresoManualPayload extends IngresoBase {
   tipo_ingreso: 'MANUAL';
   monto_cobrado: number;
+  forma_pago: FormaPago;
   nombre: string;
   dni: string;
 }
@@ -79,6 +81,8 @@ const construirIngreso = (p: Pendiente, dispositivoId: string): IngresoPayload =
       ...base,
       tipo_ingreso: 'MANUAL',
       monto_cobrado: Number(datos.monto_cobrado ?? 0),
+      // Los ingresos que ya estaban en la cola antes de la 29.3 no la traen: eran en efectivo
+      forma_pago: normalizarFormaPago(datos.forma_pago),
       nombre: datos.nombre,
       dni: datos.dni,
     };

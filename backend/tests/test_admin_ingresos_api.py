@@ -14,7 +14,7 @@ from core.dependencies import get_current_user
 from core.tiempo import hoy_negocio
 from main import app
 from models.conflictos import ConflictosSincronizacion
-from models.ingreso_fisico import IngresoFisico, TipoIngresoEnum
+from models.ingreso_fisico import FormaPagoEnum, IngresoFisico, TipoIngresoEnum
 from models.reserva import CondicionPersonaEnum, EstadoReservaEnum, Reserva, ReservaPersona
 from models.user import RoleEnum, User
 
@@ -107,7 +107,8 @@ def _reserva(db: Session, camping_id: str, user_id: Optional[uuid.UUID] = None,
 
 
 def _ingreso(db: Session, cuando: datetime, reserva: Optional[Reserva] = None,
-             personas: Optional[int] = 1, dni: Optional[str] = None) -> IngresoFisico:
+             personas: Optional[int] = 1, dni: Optional[str] = None,
+             forma_pago: Optional[FormaPagoEnum] = None) -> IngresoFisico:
     """Con reserva es un escaneo de QR; sin reserva, un ingreso manual."""
     ingreso = IngresoFisico(
         jti=f"jti-{uuid.uuid4()}",
@@ -118,6 +119,7 @@ def _ingreso(db: Session, cuando: datetime, reserva: Optional[Reserva] = None,
         sincronizado_offline=True,
         cantidad_personas=personas,
         dni=dni,
+        forma_pago=forma_pago,
     )
     db.add(ingreso)
     db.flush()
@@ -237,6 +239,19 @@ def test_cada_fila_trae_reserva_personas_tipo_de_cliente_y_tipo_de_ingreso(
     # Sin cantidad guardada (ingresos anteriores a la 16.1) se cuenta 1 persona
     assert items[str(manual_visitante.id)]["personas"] == 1
     assert items[str(manual_visitante.id)]["tipo_cliente"] == "visitante"
+
+
+def test_cada_fila_trae_la_forma_de_pago_de_los_ingresos_manuales(db_aislada, admin, camping_de_prueba):
+    cuando = datetime.fromisoformat("2026-11-17T12:00:00-03:00")
+    qr = _ingreso(db_aislada, cuando, _reserva(db_aislada, camping_de_prueba))
+    efectivo = _ingreso(db_aislada, cuando + timedelta(minutes=1), forma_pago=FormaPagoEnum.EFECTIVO)
+    transferencia = _ingreso(db_aislada, cuando + timedelta(minutes=2), forma_pago=FormaPagoEnum.TRANSFERENCIA)
+
+    items = {i["id"]: i for i in client.get(URL, params={"desde": "2026-11-17"}, headers=admin).json()["items"]}
+
+    assert items[str(qr.id)]["forma_pago"] is None  # el QR no cobra nada
+    assert items[str(efectivo.id)]["forma_pago"] == "efectivo"
+    assert items[str(transferencia.id)]["forma_pago"] == "transferencia"
 
 
 def test_un_titular_cargado_como_socio_cuenta_como_socio(db_aislada, admin, camping_de_prueba):

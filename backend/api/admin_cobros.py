@@ -29,9 +29,10 @@ def consultar_cobros(
     db: Session = Depends(get_db),
 ) -> ResumenCobros:
     """
-    Lo cobrado por día en efectivo (ingresos manuales) y con Mercado Pago (solo pagos aprobados).
+    Lo cobrado por día en efectivo y por transferencia (ingresos manuales) y con Mercado Pago
+    (solo pagos aprobados).
 
-    Los días son de Buenos Aires. Los ingresos en efectivo que el guardia registra sin
+    Los días son de Buenos Aires. Los ingresos manuales que el guardia registra sin
     conexión recién aparecen cuando la PWA los sincroniza.
     """
     if hasta is None:

@@ -103,8 +103,10 @@ test('sin conexión el guardia registra un QR y un ingreso en efectivo; al recon
     await guardia
       .getByLabel('Tipo de Ingreso')
       .selectOption({ label: 'Espontáneo (Sin reserva)' });
+    // Con los tipos de reserva ya descargados, el registro sin reserva pide elegir uno (29.2)
+    await guardia.getByLabel('Tipo de reserva').selectOption({ index: 1 });
     await guardia
-      .getByLabel(/Monto cobrado en efectivo/)
+      .getByLabel(/Monto cobrado/)
       .fill(String(MANUAL.monto));
     await guardia.getByRole('button', { name: 'Guardar Ingreso' }).click();
 

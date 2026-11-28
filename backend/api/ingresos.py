@@ -11,7 +11,7 @@ from core.database import get_db
 from core.dependencies import require_role
 from core.tiempo import dia_negocio
 from models.conflictos import ConflictosSincronizacion
-from models.ingreso_fisico import IngresoFisico, TipoIngresoEnum
+from models.ingreso_fisico import FormaPagoEnum, IngresoFisico, TipoIngresoEnum
 from models.reserva import Reserva
 from models.user import RoleEnum
 from security.sync_schemas import (
@@ -155,6 +155,7 @@ def _procesar_item(db: Session, item: ItemIngreso) -> ResultadoItem:
     )
     if isinstance(item, IngresoManualItem):
         nuevo.monto_cobrado = item.monto_cobrado
+        nuevo.forma_pago = FormaPagoEnum[item.forma_pago]
         nuevo.nombre = item.nombre
         nuevo.dni = item.dni
     db.add(nuevo)
