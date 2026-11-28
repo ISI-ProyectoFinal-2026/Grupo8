@@ -63,4 +63,28 @@ describe('Pie de la web de reservas (24.5)', () => {
     expect(screen.queryByRole('heading', { name: 'Dirección' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Botón de arrepentimiento' })).toBeTruthy();
   });
+
+  it('muestra el teléfono aunque sea el único dato de contacto, como enlace tel:', async () => {
+    vi.stubEnv('VITE_CAMPING_EMAIL', '');
+    vi.stubEnv('VITE_CAMPING_TELEFONO', '+54 9 260 412-3456');
+
+    await mostrarPie();
+
+    expect(screen.getByRole('heading', { name: 'Contacto' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: '+54 9 260 412-3456' }).getAttribute('href')).toBe(
+      'tel:+549260412-3456'
+    );
+    expect(document.querySelector('a[href^="mailto:"]')).toBeNull();
+  });
+
+  it('sin teléfono configurado no muestra ningún enlace tel: ni un número inventado', async () => {
+    vi.stubEnv('VITE_CAMPING_EMAIL', 'reservas@elrefugio.com');
+    vi.stubEnv('VITE_CAMPING_TELEFONO', '');
+
+    await mostrarPie();
+
+    expect(screen.getByRole('link', { name: 'reservas@elrefugio.com' })).toBeTruthy();
+    expect(document.querySelector('a[href^="tel:"]')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/\+54/);
+  });
 });
