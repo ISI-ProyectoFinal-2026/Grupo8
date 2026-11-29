@@ -12,17 +12,22 @@ import {
   normalizarFormaPago,
   type FormaPago,
 } from '@/lib/formaPago';
+import { formatearMonto } from '@/lib/cotizacion';
+import { pideEdad } from '@/lib/descuentosActivos';
 import {
   describirPrecio,
   esPorUnidad,
   validarCantidadParaTipo,
   validarNochesParaTipo,
 } from '@/lib/tiposReserva';
-import { MAX_NOCHES } from '@/lib/validaciones';
+import { MAX_NOCHES, validarEdad } from '@/lib/validaciones';
 import { validarAccesoQR } from '@/services/accessValidationService';
 import { MENSAJE_QR_FUERA_DE_FECHA } from '@/utils/vigenciaQR';
 import { dbService } from '@/services/dbService';
-import { calcularMontoManual } from '@/utils/montoManual';
+import {
+  calcularMontoManual,
+  calcularMontoManualConDescuentos,
+} from '@/utils/montoManual';
 
 /** Lo que muestra la confirmación (pantalla 4 del documento). */
 interface IngresoRegistrado {
@@ -43,6 +48,7 @@ const FORMULARIO_VACIO = {
   codigo: '', // texto del QR de la reserva; solo se pide en "Manual con Reserva"
   tipoReservaId: '', // tipo de reserva elegido; solo sin reserva y con los tipos ya descargados (29.2)
   noches: '0',
+  edades: [] as string[], // edad de cada persona (titular y acompañantes); solo si hay descuentos por edad (29.4)
   monto: '',
   formaPago: FORMA_PAGO_POR_DEFECTO, // cómo pagó el visitante (29.3)
   montoEditado: false, // el guardia cambió el monto a mano: deja de recalcularse solo
@@ -54,7 +60,11 @@ const CAMPOS_QUE_CAMBIAN_EL_MONTO: string[] = [
   'tipoReservaId',
   'noches',
   'acompanantes',
+  'edades',
 ];
+
+const etiquetaPersona = (indice: number) =>
+  indice === 0 ? 'titular' : `acompañante ${indice}`;
 
 /**
  * Registro manual de la app del guardia (/acceso/manual), con cobro en efectivo.
@@ -96,14 +106,46 @@ export default function RegistroManual() {
     ? tipos?.find((tipo) => tipo.id === form.tipoReservaId)
     : undefined;
   const personasSinReserva = form.acompanantes + 1;
+
+  // Descuentos activos guardados en el dispositivo (29.4). lista = null: nunca se descargaron
+  const descuentosGuardados = useLiveQuery(
+    async () => ({ lista: await dbService.obtenerDescuentosActivos() }),
+    []
+  );
+  const descuentos = descuentosGuardados?.lista ?? [];
+  // Por persona, con un descuento por edad activo, hay que cargar la edad de cada una
+  const porPersona = usaTipos && !!tipoElegido && !esPorUnidad(tipoElegido);
+  const pedirEdades = porPersona && pideEdad(descuentos);
+  const sinDescuentosDescargados =
+    porPersona &&
+    descuentosGuardados !== undefined &&
+    descuentosGuardados.lista === null;
+  const edades = Array.from(
+    { length: personasSinReserva },
+    (_, i) => form.edades[i] ?? ''
+  );
+  const edadesCompletas = edades.every((edad) => validarEdad(edad) === null);
+
+  const nochesValidas =
+    !!tipoElegido && validarNochesParaTipo(form.noches, tipoElegido) === null;
+  const conDescuentos =
+    tipoElegido && pedirEdades && nochesValidas && edadesCompletas
+      ? calcularMontoManualConDescuentos(
+          tipoElegido,
+          edades.map(Number),
+          Number(form.noches),
+          descuentos
+        )
+      : null;
   const montoCalculado =
-    tipoElegido && validarNochesParaTipo(form.noches, tipoElegido) === null
+    conDescuentos?.total ??
+    (tipoElegido && nochesValidas && !pedirEdades
       ? calcularMontoManual(
           tipoElegido,
           personasSinReserva,
           Number(form.noches)
         )
-      : null;
+      : null);
   // Mientras el guardia no lo toque, el monto es el calculado
   const montoMostrado =
     !form.montoEditado && montoCalculado !== null
@@ -161,6 +203,17 @@ export default function RegistroManual() {
       if (errorTipo) {
         setError(errorTipo);
         return;
+      }
+      if (pedirEdades) {
+        const indiceSinEdad = edades.findIndex(
+          (edad) => validarEdad(edad) !== null
+        );
+        if (indiceSinEdad !== -1) {
+          setError(
+            `Ingresá una edad válida para el ${etiquetaPersona(indiceSinEdad)}.`
+          );
+          return;
+        }
       }
     }
 
@@ -455,6 +508,58 @@ export default function RegistroManual() {
             </div>
           </div>
         )}
+        {sinDescuentosDescargados && (
+          <p
+            role="status"
+            className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900"
+          >
+            Este dispositivo todavía no descargó los descuentos: el monto no los
+            incluye. Conectate a Internet una vez para descargarlos o corregí el
+            monto a mano.
+          </p>
+        )}
+        {pedirEdades && (
+          <fieldset className="space-y-3 rounded-2xl border border-tierra-200/70 px-4 py-3">
+            <legend className="px-1 text-base font-medium">
+              Edad de cada persona
+            </legend>
+            <p className="text-sm text-muted-foreground">
+              Hay descuentos por edad activos: la edad de cada persona define
+              cuánto paga.
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              {edades.map((edad, indice) => (
+                <div key={indice} className="space-y-2">
+                  <Label
+                    htmlFor={`manual-edad-${indice}`}
+                    className="text-base"
+                  >
+                    {indice === 0
+                      ? 'Edad del titular'
+                      : `Edad del acompañante ${indice}`}
+                  </Label>
+                  <Input
+                    id={`manual-edad-${indice}`}
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    max="120"
+                    value={edad}
+                    onChange={(e) =>
+                      cambiar(
+                        'edades',
+                        edades.map((actual, i) =>
+                          i === indice ? e.target.value : actual
+                        )
+                      )
+                    }
+                    className="h-12 text-base"
+                  />
+                </div>
+              ))}
+            </div>
+          </fieldset>
+        )}
         <div className="space-y-2">
           <Label htmlFor="manual-monto" className="text-base">
             Monto cobrado ($)
@@ -484,6 +589,17 @@ export default function RegistroManual() {
             <p id="ayuda-monto" className="text-sm text-muted-foreground">
               Monto calculado según el tipo, las personas y las noches. Podés
               cambiarlo si hace falta.
+              {conDescuentos && conDescuentos.personasConDescuento > 0 && (
+                <>
+                  {' '}
+                  Incluye descuento por edad en{' '}
+                  {conDescuentos.personasConDescuento}{' '}
+                  {conDescuentos.personasConDescuento === 1
+                    ? 'persona'
+                    : 'personas'}{' '}
+                  (−{formatearMonto(conDescuentos.descuento)}).
+                </>
+              )}
             </p>
           )}
         </div>

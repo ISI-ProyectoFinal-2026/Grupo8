@@ -12,9 +12,15 @@ from models.user import RoleEnum
 from schemas.descuento import (
     DescuentoCreate,
     DescuentoOut,
+    DescuentoPublico,
     DescuentoUpdate,
     validar_coherencia_edades,
 )
+from services.pricing_service import PricingService
+
+# Público: la PWA de acceso guarda una copia de los descuentos activos para calcular el monto
+# del registro manual sin conexión (29.4), igual que lo hace con los tipos de reserva
+router_publico = APIRouter(prefix="/api/v1/descuentos", tags=["Descuentos"])
 
 # Todo el router es solo para el administrador
 router = APIRouter(
@@ -22,6 +28,12 @@ router = APIRouter(
     tags=["Descuentos"],
     dependencies=[Depends(require_role(RoleEnum.ADMIN))],
 )
+
+
+@router_publico.get("", response_model=List[DescuentoPublico])
+def listar_descuentos_activos(db: Session = Depends(get_db)):
+    # Misma lectura que usan la cotización y la reserva: la copia del dispositivo no puede diferir
+    return PricingService._descuentos_activos(db)
 
 
 @router.get("", response_model=List[DescuentoOut])

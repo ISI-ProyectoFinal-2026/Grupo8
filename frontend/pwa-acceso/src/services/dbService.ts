@@ -1,5 +1,6 @@
 import { db, type HistorialIngreso } from '../db/db';
 import { FORMA_PAGO_POR_DEFECTO, type FormaPago } from '../lib/formaPago';
+import type { DescuentoActivo } from '../lib/descuentosActivos';
 import type { TipoReserva } from '../lib/tiposReserva';
 import type { IJwtPayload } from '../types/security';
 import { generarJti } from '../utils/jti';
@@ -117,6 +118,20 @@ export const dbService = {
   async obtenerTiposReserva(): Promise<TipoReserva[]> {
     const config = await db.configuracion.get('tipos_reserva');
     return Array.isArray(config?.valor) ? (config.valor as TipoReserva[]) : [];
+  },
+
+  /** Descuentos activos, para calcular el monto del registro manual sin conexión (29.4). */
+  async guardarDescuentosActivos(descuentos: DescuentoActivo[]): Promise<void> {
+    await db.configuracion.put({ clave: 'descuentos_activos', valor: descuentos });
+  },
+
+  /**
+   * Los descuentos guardados en el dispositivo. null = todavía no se descargaron (distinto de
+   * una lista vacía, que significa que el administrador no tiene ninguno encendido).
+   */
+  async obtenerDescuentosActivos(): Promise<DescuentoActivo[] | null> {
+    const config = await db.configuracion.get('descuentos_activos');
+    return Array.isArray(config?.valor) ? (config.valor as DescuentoActivo[]) : null;
   },
 
   // ==========================================
