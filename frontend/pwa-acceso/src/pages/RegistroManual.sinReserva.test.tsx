@@ -55,9 +55,6 @@ const campoMonto = () =>
   screen.getByLabelText(/Monto cobrado/) as HTMLInputElement;
 
 function completarVisitante(acompanantes = '1') {
-  fireEvent.change(screen.getByLabelText('DNI / Pasaporte'), {
-    target: { value: '30111222' },
-  });
   fireEvent.change(screen.getByLabelText('Nombre completo'), {
     target: { value: 'Elena Efectivo' },
   });

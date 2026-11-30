@@ -32,6 +32,8 @@ class IngresoAdmin(BaseModel):
     tipo_ingreso: TipoIngresoAdmin
     # None en los ingresos con QR: no cobran nada
     forma_pago: Optional[FormaPagoAdmin] = None
+    # Socios del ingreso manual que no validaron al sincronizar (29.5); None si todo estaba en orden
+    socio_no_valido: Optional[str] = None
 
 
 class IngresosPaginados(BaseModel):

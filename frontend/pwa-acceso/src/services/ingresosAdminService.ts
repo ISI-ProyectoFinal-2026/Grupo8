@@ -18,6 +18,8 @@ export interface IngresoAdmin {
   tipo_ingreso: TipoIngreso;
   /** null en los ingresos con QR: no cobran nada. */
   forma_pago: FormaPagoIngreso | null;
+  /** Socios del ingreso manual que no validaron al sincronizar (baja o cuota vencida); null si todo estaba en orden. */
+  socio_no_valido: string | null;
 }
 
 export interface IngresosPaginados {

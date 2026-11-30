@@ -108,7 +108,8 @@ def _reserva(db: Session, camping_id: str, user_id: Optional[uuid.UUID] = None,
 
 def _ingreso(db: Session, cuando: datetime, reserva: Optional[Reserva] = None,
              personas: Optional[int] = 1, dni: Optional[str] = None,
-             forma_pago: Optional[FormaPagoEnum] = None) -> IngresoFisico:
+             forma_pago: Optional[FormaPagoEnum] = None,
+             socio_no_valido: Optional[str] = None) -> IngresoFisico:
     """Con reserva es un escaneo de QR; sin reserva, un ingreso manual."""
     ingreso = IngresoFisico(
         jti=f"jti-{uuid.uuid4()}",
@@ -120,6 +121,7 @@ def _ingreso(db: Session, cuando: datetime, reserva: Optional[Reserva] = None,
         cantidad_personas=personas,
         dni=dni,
         forma_pago=forma_pago,
+        socio_no_valido=socio_no_valido,
     )
     db.add(ingreso)
     db.flush()
@@ -252,6 +254,19 @@ def test_cada_fila_trae_la_forma_de_pago_de_los_ingresos_manuales(db_aislada, ad
     assert items[str(qr.id)]["forma_pago"] is None  # el QR no cobra nada
     assert items[str(efectivo.id)]["forma_pago"] == "efectivo"
     assert items[str(transferencia.id)]["forma_pago"] == "transferencia"
+
+
+def test_cada_fila_trae_el_aviso_de_socio_no_valido_solo_si_lo_tiene(db_aislada, admin):
+    cuando = datetime.fromisoformat("2026-11-17T12:00:00-03:00")
+    en_orden = _ingreso(db_aislada, cuando)
+    señalado = _ingreso(
+        db_aislada, cuando + timedelta(minutes=1), socio_no_valido="DNI 30111222: cuota vencida"
+    )
+
+    items = {i["id"]: i for i in client.get(URL, params={"desde": "2026-11-17"}, headers=admin).json()["items"]}
+
+    assert items[str(en_orden.id)]["socio_no_valido"] is None
+    assert items[str(señalado.id)]["socio_no_valido"] == "DNI 30111222: cuota vencida"
 
 
 def test_un_titular_cargado_como_socio_cuenta_como_socio(db_aislada, admin, camping_de_prueba):

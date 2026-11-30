@@ -85,6 +85,7 @@ def listar_ingresos(
             tipo_cliente=TipoClienteEnum.socio if es_socio else TipoClienteEnum.visitante,
             tipo_ingreso=_TIPO_INGRESO[ingreso.tipo_ingreso],
             forma_pago=_FORMA_PAGO.get(ingreso.forma_pago),
+            socio_no_valido=ingreso.socio_no_valido,
         )
         for ingreso, es_socio in filas
     ]

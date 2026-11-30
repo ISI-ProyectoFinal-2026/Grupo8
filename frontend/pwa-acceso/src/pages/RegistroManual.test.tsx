@@ -41,14 +41,10 @@ function mostrar() {
 }
 
 function completar({
-  dni = '30111222',
   nombre = 'Elena Efectivo',
   acompanantes = '1',
   monto = '3500',
 } = {}) {
-  fireEvent.change(screen.getByLabelText('DNI / Pasaporte'), {
-    target: { value: dni },
-  });
   fireEvent.change(screen.getByLabelText('Nombre completo'), {
     target: { value: nombre },
   });
@@ -107,7 +103,7 @@ describe('Registro manual en su propia pantalla (26.4)', () => {
       pendiente.jti
     );
     expect(pendiente.qr_payload).toMatchObject({
-      dni: '30111222',
+      dni: '', // sin reserva y sin socios no se pide el DNI
       cantidad_personas: 2,
       monto_cobrado: 3500,
     });
@@ -152,12 +148,18 @@ describe('Registro manual en su propia pantalla (26.4)', () => {
     expect(await db.ingresos_pendientes.count()).toBe(0);
   });
 
-  it('sin DNI o sin monto avisa en la pantalla y no guarda', async () => {
+  it('sin reserva no pide el DNI al principio', () => {
     mostrar();
-    completar({ dni: '' });
+
+    expect(screen.queryByLabelText('DNI / Pasaporte')).toBeNull();
+  });
+
+  it('sin nombre o sin monto avisa en la pantalla y no guarda', async () => {
+    mostrar();
+    completar({ nombre: '' });
     fireEvent.click(screen.getByRole('button', { name: 'Guardar Ingreso' }));
     expect((await screen.findByRole('alert')).textContent).toMatch(
-      /Completá el DNI y el nombre/
+      /Completá el nombre/
     );
 
     completar({ monto: '' });
@@ -235,14 +237,14 @@ describe('Registro manual con reserva: pedir el código del QR (29.1)', () => {
     codigo = 'token-de-prueba',
     monto = '0',
   } = {}) {
-    fireEvent.change(screen.getByLabelText('DNI / Pasaporte'), {
-      target: { value: '30111222' },
-    });
     fireEvent.change(screen.getByLabelText('Nombre completo'), {
       target: { value: 'Elena Reserva' },
     });
     fireEvent.change(screen.getByLabelText('Tipo de Ingreso'), {
       target: { value: 'Manual con Reserva' },
+    });
+    fireEvent.change(screen.getByLabelText('DNI / Pasaporte'), {
+      target: { value: '30111222' },
     });
     if (codigo !== '') {
       fireEvent.change(screen.getByLabelText(/Código de la reserva/), {
@@ -293,7 +295,10 @@ describe('Registro manual con reserva: pedir el código del QR (29.1)', () => {
   });
 
   it('un código inexistente o inválido muestra un error claro y no guarda', async () => {
-    vi.mocked(verificarQR).mockResolvedValue({ ok: false, motivo: 'FIRMA_INVALIDA' });
+    vi.mocked(verificarQR).mockResolvedValue({
+      ok: false,
+      motivo: 'FIRMA_INVALIDA',
+    });
     mostrar();
     completarConReserva();
 
@@ -306,7 +311,10 @@ describe('Registro manual con reserva: pedir el código del QR (29.1)', () => {
   });
 
   it('un código válido guarda el ingreso vinculado a la reserva, sin conexión', async () => {
-    vi.mocked(verificarQR).mockResolvedValue({ ok: true, payload: qrReserva() });
+    vi.mocked(verificarQR).mockResolvedValue({
+      ok: true,
+      payload: qrReserva(),
+    });
     mostrar();
     completarConReserva();
 
@@ -330,7 +338,10 @@ describe('Registro manual con reserva: pedir el código del QR (29.1)', () => {
   });
 
   it('un código ya ingresado muestra un error claro y no vuelve a guardar', async () => {
-    vi.mocked(verificarQR).mockResolvedValue({ ok: true, payload: qrReserva() });
+    vi.mocked(verificarQR).mockResolvedValue({
+      ok: true,
+      payload: qrReserva(),
+    });
     await dbService.registrarIngresoManualConReserva(
       '30111222',
       'Elena Reserva',
@@ -349,7 +360,10 @@ describe('Registro manual con reserva: pedir el código del QR (29.1)', () => {
   });
 
   it('una reserva cancelada (en la lista del dispositivo) no puede ingresar', async () => {
-    vi.mocked(verificarQR).mockResolvedValue({ ok: true, payload: qrReserva() });
+    vi.mocked(verificarQR).mockResolvedValue({
+      ok: true,
+      payload: qrReserva(),
+    });
     await dbService.agregarABlacklist(RESERVA_ID);
     mostrar();
     completarConReserva();

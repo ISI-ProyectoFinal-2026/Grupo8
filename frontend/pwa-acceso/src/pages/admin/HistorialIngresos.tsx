@@ -299,6 +299,12 @@ function TablaIngresos({ datos }: { datos: IngresosPaginados }) {
               </td>
               <td className="px-4 py-3">
                 {ETIQUETA_TIPO_INGRESO[ingreso.tipo_ingreso]}
+                {/* Texto y no solo color: el guardia marcó como socio a alguien que no lo era */}
+                {ingreso.socio_no_valido && (
+                  <p className="mt-1 text-sm font-medium text-amber-800">
+                    Socio no válido: {ingreso.socio_no_valido}
+                  </p>
+                )}
               </td>
               {/* Los ingresos con QR no cobran nada: no tienen forma de pago */}
               <td className="px-4 py-3">

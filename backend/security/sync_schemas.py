@@ -35,7 +35,10 @@ class IngresoManualItem(BaseModel):
     # Los ingresos que ya estaban en la cola de una PWA anterior no la traen: eran en efectivo
     forma_pago: FormaPago = "EFECTIVO"
     nombre: str = Field(..., min_length=1, max_length=120)
-    dni: str = Field(..., min_length=1, max_length=20)
+    dni: str = Field("", max_length=20)  # opcional: solo hace falta si se marca a alguien como socio
+    # DNI de las personas que el guardia marcó como socios para aplicar su descuento (29.5).
+    # El servidor los revisa al sincronizar; los ingresos anteriores a esta versión no lo traen
+    dnis_socios: List[Annotated[str, Field(min_length=1, max_length=20)]] = Field(default_factory=list, max_length=50)
     dispositivo_id: str = Field(..., min_length=1, max_length=64)
 
 

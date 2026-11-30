@@ -30,9 +30,6 @@ const campoFormaPago = () =>
   screen.getByLabelText('Forma de pago') as HTMLSelectElement;
 
 function completarVisitante() {
-  fireEvent.change(screen.getByLabelText('DNI / Pasaporte'), {
-    target: { value: '30111222' },
-  });
   fireEvent.change(screen.getByLabelText('Nombre completo'), {
     target: { value: 'Elena Efectivo' },
   });
