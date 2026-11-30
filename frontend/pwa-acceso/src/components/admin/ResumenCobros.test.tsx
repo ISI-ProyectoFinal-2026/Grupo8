@@ -20,16 +20,25 @@ vi.mock('@/context/AuthContext', () => ({
   AUTH_EXPIRED_EVENT: 'qamp:auth-expired',
 }));
 
-const resumen = (dias: Array<[string, number, number]>): Resumen => {
+// [fecha, efectivo, mercado pago, transferencia (opcional)]
+const resumen = (dias: Array<[string, number, number, number?]>): Resumen => {
   const efectivo = dias.reduce((suma, [, e]) => suma + e, 0);
   const mercadoPago = dias.reduce((suma, [, , mp]) => suma + mp, 0);
+  const transferencia = dias.reduce((suma, [, , , t = 0]) => suma + t, 0);
   return {
     desde: dias[0][0],
     hasta: dias[dias.length - 1][0],
     total_efectivo: efectivo,
+    total_transferencia: transferencia,
     total_mercado_pago: mercadoPago,
-    total: efectivo + mercadoPago,
-    dias: dias.map(([fecha, e, mp]) => ({ fecha, efectivo: e, mercado_pago: mp, total: e + mp })),
+    total: efectivo + transferencia + mercadoPago,
+    dias: dias.map(([fecha, e, mp, t = 0]) => ({
+      fecha,
+      efectivo: e,
+      transferencia: t,
+      mercado_pago: mp,
+      total: e + t + mp,
+    })),
   };
 };
 
@@ -80,6 +89,30 @@ describe('Resumen de cobros del panel', () => {
     expect(within(filas[1]).getByText('07/11/2026')).toBeTruthy();
     expect(within(filas[1]).getByText(formatearMonto(19500.5))).toBeTruthy();
     expect(within(filas[2]).getByText('08/11/2026')).toBeTruthy();
+  });
+
+  it('muestra las transferencias aparte del efectivo, en el total y en cada día (29.3)', async () => {
+    vi.mocked(obtenerResumenCobros).mockResolvedValue(
+      resumen([
+        ['2026-11-07', 1000, 0, 2500],
+        ['2026-11-08', 100, 0, 700],
+      ])
+    );
+
+    render(<ResumenCobros />);
+
+    await screen.findByRole('table', { name: 'Cobros por día' });
+    expect(totales().getByText('Transferencia')).toBeTruthy();
+    expect(totales().getByText(formatearMonto(3200))).toBeTruthy();
+    expect(totales().getByText(formatearMonto(1100))).toBeTruthy();
+    expect(totales().getByText(formatearMonto(4300))).toBeTruthy();
+
+    expect(
+      within(tabla()).getByRole('columnheader', { name: 'Transferencia' })
+    ).toBeTruthy();
+    const filas = within(tabla()).getAllByRole('row');
+    expect(within(filas[1]).getByText(formatearMonto(2500))).toBeTruthy();
+    expect(within(filas[2]).getByText(formatearMonto(700))).toBeTruthy();
   });
 
   it('muestra el estado vacío si no hubo cobros', async () => {

@@ -16,6 +16,11 @@ class TipoIngresoEnum(enum.Enum):
     WEB = "Web"
     ESPONTANEO = "Espontáneo"
 
+# Cómo pagó el visitante en un ingreso manual (29.3). Los ingresos con QR no cobran nada: quedan en NULL
+class FormaPagoEnum(enum.Enum):
+    EFECTIVO = "Efectivo"
+    TRANSFERENCIA = "Transferencia"
+
 class IngresoFisico(Base):
     __tablename__ = "ingresos_fisicos"
     __table_args__ = (UniqueConstraint("jti", name="uq_ingresos_fisicos_jti"),)
@@ -32,6 +37,7 @@ class IngresoFisico(Base):
     jti = Column(String(64), nullable=True)
     cantidad_personas = Column(Integer, nullable=True)
     monto_cobrado = Column(Numeric(10, 2), nullable=True)
+    forma_pago = Column(Enum(FormaPagoEnum, name="formapagoenum"), nullable=True)
     nombre = Column(String(120), nullable=True)
     dni = Column(String(20), nullable=True)
     # Dispositivo (PWA) que registró el ingreso: permite distinguir un reenvío de un QR clonado

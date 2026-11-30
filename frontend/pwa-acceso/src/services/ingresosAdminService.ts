@@ -3,6 +3,8 @@ import { TAMANIO_PAGINA, type TipoCliente } from '@/lib/reservasAdmin';
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
 export type TipoIngreso = 'web' | 'manual';
+/** Cómo pagó el visitante en un ingreso manual (29.3). */
+export type FormaPagoIngreso = 'efectivo' | 'transferencia';
 
 /** Una fila del historial de ingresos del panel (GET /api/v1/admin/ingresos). */
 export interface IngresoAdmin {
@@ -14,6 +16,8 @@ export interface IngresoAdmin {
   personas: number;
   tipo_cliente: TipoCliente;
   tipo_ingreso: TipoIngreso;
+  /** null en los ingresos con QR: no cobran nada. */
+  forma_pago: FormaPagoIngreso | null;
 }
 
 export interface IngresosPaginados {

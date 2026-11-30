@@ -37,6 +37,7 @@ const ingreso = (cambios: Partial<IngresoAdmin> = {}): IngresoAdmin => ({
   personas: 3,
   tipo_cliente: 'socio',
   tipo_ingreso: 'web',
+  forma_pago: null,
   ...cambios,
 });
 
@@ -106,7 +107,7 @@ describe('Historial de ingresos del panel (26.6)', () => {
     );
   });
 
-  it('cada fila tiene hora (en Buenos Aires), reserva o "Manual", pax, cliente y tipo de ingreso', async () => {
+  it('cada fila tiene hora (en Buenos Aires), reserva o "Manual", pax, cliente, tipo de ingreso y forma de pago', async () => {
     vi.mocked(obtenerHistorialIngresos).mockResolvedValue(
       respuesta([
         ingreso(),
@@ -116,6 +117,7 @@ describe('Historial de ingresos del panel (26.6)', () => {
           personas: 1,
           tipo_cliente: 'visitante',
           tipo_ingreso: 'manual',
+          forma_pago: 'transferencia',
         }),
       ])
     );
@@ -128,7 +130,7 @@ describe('Historial de ingresos del panel (26.6)', () => {
       within(qr)
         .getAllByRole('cell')
         .map((c) => c.textContent)
-    ).toEqual(['#7c9e6679', '3', 'Socio', 'Web']);
+    ).toEqual(['#7c9e6679', '3', 'Socio', 'Web', '—']);
     expect(within(qr).getByRole('rowheader').textContent).toBe('00:30');
     expect(qr.querySelector('time')?.getAttribute('datetime')).toBe(
       '2026-11-17T03:30:00Z'
@@ -140,7 +142,7 @@ describe('Historial de ingresos del panel (26.6)', () => {
       within(manual)
         .getAllByRole('cell')
         .map((c) => c.textContent)
-    ).toEqual(['Manual', '1', 'Visitante', 'Manual']);
+    ).toEqual(['Manual', '1', 'Visitante', 'Manual', 'Transferencia']);
 
     // No hay columna de estado de sincronización: el servidor solo conoce lo que ya llegó
     expect(within(tabla).queryByText(/sincroniz|pendiente/i)).toBeNull();

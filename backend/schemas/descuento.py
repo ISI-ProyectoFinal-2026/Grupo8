@@ -145,6 +145,22 @@ class DescuentoUpdate(BaseModel):
         return self
 
 
+class DescuentoPublico(BaseModel):
+    """
+    Lo que necesita un dispositivo para calcular precios sin conexión (29.4): solo los datos que
+    entran en la cuenta. Los descuentos apagados no se publican, así que no hace falta el campo activo.
+    """
+
+    codigo: str
+    nombre: str
+    aplica_a: AplicaDescuentoEnum
+    porcentaje: float
+    edad_min: Optional[int] = None
+    edad_max: Optional[int] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class DescuentoOut(BaseModel):
     id: UUID
     codigo: str

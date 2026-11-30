@@ -18,6 +18,7 @@ import {
   mensajeDeError,
   obtenerHistorialIngresos,
   type ConsultaIngresos,
+  type FormaPagoIngreso,
   type IngresosPaginados,
   type TipoIngreso,
 } from '@/services/ingresosAdminService';
@@ -43,6 +44,11 @@ const FECHA_Y_HORA = new Intl.DateTimeFormat('es-AR', {
 const ETIQUETA_TIPO_INGRESO: Record<TipoIngreso, string> = {
   web: 'Web',
   manual: 'Manual',
+};
+
+const ETIQUETA_FORMA_PAGO: Record<FormaPagoIngreso, string> = {
+  efectivo: 'Efectivo',
+  transferencia: 'Transferencia',
 };
 
 export const AVISO_SINCRONIZACION =
@@ -264,6 +270,9 @@ function TablaIngresos({ datos }: { datos: IngresosPaginados }) {
             <th scope="col" className="px-4 py-3 font-medium">
               Tipo de ingreso
             </th>
+            <th scope="col" className="px-4 py-3 font-medium">
+              Forma de pago
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -290,6 +299,12 @@ function TablaIngresos({ datos }: { datos: IngresosPaginados }) {
               </td>
               <td className="px-4 py-3">
                 {ETIQUETA_TIPO_INGRESO[ingreso.tipo_ingreso]}
+              </td>
+              {/* Los ingresos con QR no cobran nada: no tienen forma de pago */}
+              <td className="px-4 py-3">
+                {ingreso.forma_pago
+                  ? ETIQUETA_FORMA_PAGO[ingreso.forma_pago]
+                  : '—'}
               </td>
             </tr>
           ))}

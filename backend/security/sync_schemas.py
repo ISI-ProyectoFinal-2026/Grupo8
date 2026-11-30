@@ -10,6 +10,10 @@ from core.tiempo import a_utc
 # Se parsea el ISO 8601 que manda la PWA, se exige zona y se normaliza a UTC
 FechaEscaneo = Annotated[datetime, AfterValidator(a_utc)]
 
+# Cómo pagó el visitante en un ingreso manual
+FormaPago = Literal["EFECTIVO", "TRANSFERENCIA"]
+
+
 class IngresoQRItem(BaseModel):
     """Ingreso escaneado con QR (siempre trae reserva)."""
     tipo_ingreso: Literal["QR"]
@@ -21,13 +25,15 @@ class IngresoQRItem(BaseModel):
 
 
 class IngresoManualItem(BaseModel):
-    """Ingreso cargado a mano por el guardia, con cobro en efectivo."""
+    """Ingreso cargado a mano por el guardia, con cobro en efectivo o por transferencia."""
     tipo_ingreso: Literal["MANUAL"]
     jti: str = Field(..., min_length=1, max_length=64)
     reserva_id: Optional[UUID] = None
     fecha_escaneo: FechaEscaneo
     cantidad_personas: int = Field(..., ge=1)
     monto_cobrado: Decimal = Field(..., ge=0, max_digits=10, decimal_places=2)
+    # Los ingresos que ya estaban en la cola de una PWA anterior no la traen: eran en efectivo
+    forma_pago: FormaPago = "EFECTIVO"
     nombre: str = Field(..., min_length=1, max_length=120)
     dni: str = Field(..., min_length=1, max_length=20)
     dispositivo_id: str = Field(..., min_length=1, max_length=64)

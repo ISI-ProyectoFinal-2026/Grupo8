@@ -63,7 +63,8 @@ export function ResumenCobros() {
     setConsulta((anterior) => ({ desde, hasta, pedido: anterior.pedido + 1 }));
   };
 
-  const reintentar = () => setConsulta((anterior) => ({ ...anterior, pedido: anterior.pedido + 1 }));
+  const reintentar = () =>
+    setConsulta((anterior) => ({ ...anterior, pedido: anterior.pedido + 1 }));
 
   return (
     <Card>
@@ -71,14 +72,30 @@ export function ResumenCobros() {
         <CardTitle>Resumen de cobros</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        <form onSubmit={consultar} noValidate className="flex flex-wrap items-end gap-3">
+        <form
+          onSubmit={consultar}
+          noValidate
+          className="flex flex-wrap items-end gap-3"
+        >
           <div className="space-y-1">
             <Label htmlFor="cobros-desde">Desde</Label>
-            <Input id="cobros-desde" type="date" value={desde} onChange={(e) => setDesde(e.target.value)} className="w-44" />
+            <Input
+              id="cobros-desde"
+              type="date"
+              value={desde}
+              onChange={(e) => setDesde(e.target.value)}
+              className="w-44"
+            />
           </div>
           <div className="space-y-1">
             <Label htmlFor="cobros-hasta">Hasta</Label>
-            <Input id="cobros-hasta" type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} className="w-44" />
+            <Input
+              id="cobros-hasta"
+              type="date"
+              value={hasta}
+              onChange={(e) => setHasta(e.target.value)}
+              className="w-44"
+            />
           </div>
           <Button type="submit" disabled={cargando}>
             Consultar
@@ -98,9 +115,17 @@ export function ResumenCobros() {
         )}
 
         {error && !datos && (
-          <div role="alert" className="space-y-2 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+          <div
+            role="alert"
+            className="space-y-2 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700"
+          >
             <p>{`No se pudo consultar los cobros. ${error}`}</p>
-            <Button type="button" variant="outline" size="sm" onClick={reintentar}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={reintentar}
+            >
               Reintentar
             </Button>
           </div>
@@ -116,8 +141,9 @@ export function ResumenCobros() {
         )}
 
         <p className="text-xs text-zinc-600">
-          Mercado Pago: solo pagos aprobados, en el día en que se aprobaron. Efectivo: lo cobrado en
-          los ingresos manuales, que se suma cuando los guardias sincronizan.
+          Mercado Pago: solo pagos aprobados, en el día en que se aprobaron.
+          Efectivo y transferencia: lo cobrado en los ingresos manuales, que se
+          suma cuando los guardias sincronizan.
         </p>
       </CardContent>
     </Card>
@@ -129,8 +155,13 @@ function Detalle({ resumen }: { resumen: Resumen }) {
 
   return (
     <div className="space-y-4">
-      <div role="group" aria-label="Totales del período" className="grid gap-3 sm:grid-cols-3">
+      <div
+        role="group"
+        aria-label="Totales del período"
+        className="grid gap-3 sm:grid-cols-4"
+      >
         <Total titulo="Efectivo" monto={resumen.total_efectivo} />
+        <Total titulo="Transferencia" monto={resumen.total_transferencia} />
         <Total titulo="Mercado Pago" monto={resumen.total_mercado_pago} />
         <Total titulo="Total" monto={resumen.total} destacado />
       </div>
@@ -145,19 +176,41 @@ function Detalle({ resumen }: { resumen: Resumen }) {
             <caption className="sr-only">Cobros por día</caption>
             <thead>
               <tr className="border-b text-left text-zinc-600">
-                <th scope="col" className="py-2 font-medium">Fecha</th>
-                <th scope="col" className="py-2 text-right font-medium">Efectivo</th>
-                <th scope="col" className="py-2 text-right font-medium">Mercado Pago</th>
-                <th scope="col" className="py-2 text-right font-medium">Total</th>
+                <th scope="col" className="py-2 font-medium">
+                  Fecha
+                </th>
+                <th scope="col" className="py-2 text-right font-medium">
+                  Efectivo
+                </th>
+                <th scope="col" className="py-2 text-right font-medium">
+                  Transferencia
+                </th>
+                <th scope="col" className="py-2 text-right font-medium">
+                  Mercado Pago
+                </th>
+                <th scope="col" className="py-2 text-right font-medium">
+                  Total
+                </th>
               </tr>
             </thead>
             <tbody>
               {resumen.dias.map((dia) => (
                 <tr key={dia.fecha} className="border-b last:border-0">
-                  <th scope="row" className="py-2 text-left font-normal">{formatearFecha(dia.fecha)}</th>
-                  <td className="py-2 text-right">{formatearMonto(dia.efectivo)}</td>
-                  <td className="py-2 text-right">{formatearMonto(dia.mercado_pago)}</td>
-                  <td className="py-2 text-right font-medium">{formatearMonto(dia.total)}</td>
+                  <th scope="row" className="py-2 text-left font-normal">
+                    {formatearFecha(dia.fecha)}
+                  </th>
+                  <td className="py-2 text-right">
+                    {formatearMonto(dia.efectivo)}
+                  </td>
+                  <td className="py-2 text-right">
+                    {formatearMonto(dia.transferencia)}
+                  </td>
+                  <td className="py-2 text-right">
+                    {formatearMonto(dia.mercado_pago)}
+                  </td>
+                  <td className="py-2 text-right font-medium">
+                    {formatearMonto(dia.total)}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -168,7 +221,15 @@ function Detalle({ resumen }: { resumen: Resumen }) {
   );
 }
 
-function Total({ titulo, monto, destacado = false }: { titulo: string; monto: number; destacado?: boolean }) {
+function Total({
+  titulo,
+  monto,
+  destacado = false,
+}: {
+  titulo: string;
+  monto: number;
+  destacado?: boolean;
+}) {
   // Cada total es un grupo con nombre propio: un lector de pantalla lee "Efectivo, $3.500".
   // El grupo envuelve a su propia lista <dl>: un <div> con rol no puede ser hijo directo de un <dl>
   const idTitulo = useId();
@@ -176,11 +237,22 @@ function Total({ titulo, monto, destacado = false }: { titulo: string; monto: nu
     <div
       role="group"
       aria-labelledby={idTitulo}
-      className={destacado ? 'rounded-md bg-zinc-900 p-3 text-white' : 'rounded-md bg-zinc-100 p-3'}
+      className={
+        destacado
+          ? 'rounded-md bg-zinc-900 p-3 text-white'
+          : 'rounded-md bg-zinc-100 p-3'
+      }
     >
       <dl>
         {/* zinc-600 sobre zinc-100 llega a 7:1; zinc-500 se quedaba en 4,4:1 */}
-        <dt id={idTitulo} className={destacado ? 'text-sm text-zinc-300' : 'text-sm text-zinc-600'}>{titulo}</dt>
+        <dt
+          id={idTitulo}
+          className={
+            destacado ? 'text-sm text-zinc-300' : 'text-sm text-zinc-600'
+          }
+        >
+          {titulo}
+        </dt>
         <dd className="text-xl font-bold">{formatearMonto(monto)}</dd>
       </dl>
     </div>

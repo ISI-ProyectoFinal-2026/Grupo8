@@ -223,6 +223,27 @@ describe('Offline/Online integration — pérdida y recuperación de conexión (
   expect(ingresos[0].jti).toMatch(/^manual-[0-9a-f-]{36}$/);
   });
 
+  it('Test 6b — la forma de pago viaja en el manual; un ingreso viejo sin forma de pago viaja como EFECTIVO (29.3)', async () => {
+    await dbService.registrarIngresoManual('40123456', 'Con Transferencia', 0, 'Espontaneo', 3000, 'TRANSFERENCIA');
+    await dbService.registrarIngresoManual('40123457', 'Anterior', 0, 'Espontaneo', 1000);
+    // Un ingreso guardado antes de la 29.3 no trae forma_pago en la cola
+    const [, anterior] = await db.ingresos_pendientes.toArray();
+    const sinForma: Record<string, unknown> = { ...anterior.qr_payload };
+    delete sinForma.forma_pago;
+    await db.ingresos_pendientes.update(anterior.id!, {
+      qr_payload: sinForma as unknown as typeof anterior.qr_payload,
+    });
+
+    await syncService.sincronizarIngresosPendientes();
+
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    const { ingresos } = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(ingresos.map((i: { forma_pago: string }) => i.forma_pago)).toEqual([
+      'TRANSFERENCIA',
+      'EFECTIVO',
+    ]);
+  });
+
  it('Test 7 — éxito parcial: solo se borran de la cola los confirmados por el servidor', async () => {
     await dbService.registrarIngresoManual('11111111', 'Uno', 0, 'Espontaneo', 100);
     await dbService.registrarIngresoManual('22222222', 'Dos', 0, 'Espontaneo', 100);

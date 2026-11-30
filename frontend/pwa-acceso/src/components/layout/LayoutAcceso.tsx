@@ -7,6 +7,7 @@ import { useConexion } from '@/hooks/useConexion';
 import { useFocoAlCambiarDePantalla } from '@/hooks/useFocoAlCambiarDePantalla';
 import { cn } from '@/lib/utils';
 import { syncService } from '@/services/syncService';
+import { sincronizarDescuentos } from '@/services/descuentosOffline';
 import { sincronizarTiposReserva } from '@/services/tiposReservaOffline';
 import { BarraNavegacionInferior, SECCIONES_ACCESO } from './BarraNavegacionInferior';
 
@@ -37,11 +38,13 @@ export function LayoutAcceso() {
     syncService.iniciarBackgroundSync();
   }, []);
 
-  // Los tipos de reserva y sus precios se guardan en el dispositivo para calcular el monto del
-  // registro manual (29.2): se descargan al abrir la app y cada vez que vuelve la red
+  // Los tipos de reserva, sus precios y los descuentos activos se guardan en el dispositivo para
+  // calcular el monto del registro manual (29.2, 29.4): se descargan al abrir la app y cada vez que vuelve la red
   useEffect(() => {
     const descargar = () => {
-      if (navigator.onLine) void sincronizarTiposReserva();
+      if (!navigator.onLine) return;
+      void sincronizarTiposReserva();
+      void sincronizarDescuentos();
     };
     descargar();
     window.addEventListener('online', descargar);
