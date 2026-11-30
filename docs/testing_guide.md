@@ -128,6 +128,15 @@ La PWA emplea `vitest` para ejecutar pruebas unitarias y de integración que val
 * **`src/lib/misReservas.test.ts`:** las llamadas de cancelación (token, `POST`, motivo del 422, 404 y 401).
 * **`src/pages/admin/Configuracion.test.tsx`:** el apartado "Cancelaciones" muestra, valida y guarda los dos valores, con el resumen para 0, 1 y N días.
 
+### 2.8. Registro Manual (Issue 29)
+
+* **`src/pages/RegistroManual.test.tsx`:** pantalla propia con confirmación, validaciones (nombre, monto, código) y, con reserva, código válido, ya ingresado, cancelado, de otro día y vencido. Sin reserva no se pide el DNI al principio.
+* **`RegistroManual.sinReserva.test.tsx`, `RegistroManual.formaPago.test.tsx` y `RegistroManual.descuentos.test.tsx`:** tipo, noches y monto automático (con 0 noches una jornada, cabaña por noche), forma de pago guardada en el ingreso y descuentos por tramo de edad, con el tope de personas.
+* **`RegistroManual.socios.test.tsx`:** marcar al titular, agregar y quitar socios acompañantes, DNI numérico y obligatorio al marcar, estados del padrón (vigente, vencida con y sin fecha, no figura, sin padrón), "aplicar el descuento de todas formas", DNI repetido, descuento de socio en cabaña y los DNI que viajan en `dnis_socios`.
+* **`src/utils/montoManual.test.ts`:** precios por persona y por unidad, redondeo al centavo, el descuento más alto sin sumar, tramos y cabaña con socio.
+* **`src/lib/padronSocios.test.ts`, `src/services/padronOffline.test.ts` y `LayoutAcceso.test.tsx`:** vigencia al día de Buenos Aires, formato del padrón, descargas que no pisan lo guardado y que `LayoutAcceso` descarga tipos, descuentos y padrón al abrir y al volver la conexión.
+* **Backend:** `tests/test_socios_ingreso_manual.py` (padrón con vencidos y sin vencimiento, socio vigente, vencido, baja e inexistente señalados, varios DNI, ingreso sin DNI del titular y que nunca se rechaza el lote), `tests/test_descuentos_publicos_api.py` (solo activos, sin token) y `tests/test_admin_ingresos_api.py` (`forma_pago` y `socio_no_valido`).
+
 ## 3. Pruebas End-to-End (E2E) y Dispositivos Reales
 
 ### 3.1. Pruebas de Estrés y Contingencia

@@ -33,6 +33,7 @@ El sistema utiliza SQLAlchemy como ORM, mapeando clases Python a tablas en Postg
 * **Reservas anteriores:** Las reservas guardan su propia copia del porcentaje y del precio (`reserva_personas`), por lo que modificar un descuento no cambia reservas ya creadas.
 * **Modelo de Ingresos Físicos (`IngresoFisico`)**
 * **Campos Principales:** `reserva_id`, `fecha_hora_ingreso`, `tipo_ingreso` (ej. WEB), `sincronizado_offline` (Booleano que permite métricas analíticas).
+* **Ingresos manuales (Issue 29):** `nombre`, `dni` (opcional: solo se guarda si el titular se marcó como socio, o con reserva), `monto_cobrado`, `forma_pago` (`EFECTIVO` o `TRANSFERENCIA`; los anteriores a la 29.3 no la tienen y cuentan como efectivo) y `socio_no_valido` (texto con los DNI de socios que no validaron al sincronizar; `NULL` si todo estaba en orden).
 * **Personas:** `cantidad_personas` guarda cuántas personas entraron con ese ingreso (la que trae el QR o la que anota el guardia). Los ingresos anteriores a la Issue 16 no la tienen y cuentan como 1 persona a través de la propiedad `personas`, que también sirve en consultas (`func.sum(IngresoFisico.personas)`).
 * **Modelo de Egresos Físicos (`EgresoFisico`)**
 * **Tabla:** `egresos_fisicos`
@@ -184,8 +185,10 @@ Rutas operativas que soportan el comportamiento *offline-first* de la Progressiv
       "fecha_escaneo": "2026-10-03T14:25:00Z",
       "cantidad_personas": 2,
       "monto_cobrado": 4500.50,
+      "forma_pago": "TRANSFERENCIA",
       "nombre": "Visitante Efectivo",
       "dni": "30123456",
+      "dnis_socios": ["30123456"],
       "dispositivo_id": "dispositivo-A"
     }
   ]
@@ -205,6 +208,13 @@ Rutas operativas que soportan el comportamiento *offline-first* de la Progressiv
 ```
 
 Un registro inválido va a `errores` (`indice`, `jti`, `motivo`) y no frena el resto del lote.
+
+Campos de un ingreso `MANUAL`:
+
+* `forma_pago`: `EFECTIVO` (por defecto, para las colas de una PWA anterior) o `TRANSFERENCIA`.
+* `reserva_id`: solo en el manual con reserva (Issue 29.1). Su `jti` es el del QR de la reserva y pasa por las mismas reglas que un ingreso con QR: reserva existente, vigencia y duplicados.
+* `dni`: opcional (puede venir vacío; se guarda `NULL`). Máximo 20 caracteres.
+* `dnis_socios`: DNI de las personas a las que el guardia aplicó el descuento de socio (hasta 50). El servidor los revisa con la misma regla que `GET /socios/validar/{dni}`, juzgando el vencimiento a la fecha del ingreso y no a la de la sincronización. Si alguno no es socio, está dado de baja o tiene la cuota vencida, el ingreso se guarda igual y se escribe el detalle en `socio_no_valido` (por ejemplo `DNI 30123456: cuota vencida; DNI 30999999: no figura como socio`); nunca se rechaza el ingreso ni el lote. Los DNI repetidos se cuentan una vez. Los ingresos de colas anteriores no traen el campo.
 
 Reglas de cada registro:
 
@@ -256,6 +266,11 @@ Todos son solo para `ADMIN`: sin token devuelven 401 y con otro rol, 403. Las ho
 * **Errores:** 422 si algún valor es inválido o falta (no se guarda nada).
 * **Respuesta Exitosa (200 OK):** La configuración guardada, con el mismo formato del `GET`.
 
+### `GET /api/v1/descuentos`
+
+* **Descripción:** Descuentos activos (Issue 29.4). Es público, igual que `GET /api/v1/tipos-reserva`: la PWA del guardia guarda una copia para calcular el monto del registro manual sin conexión. Usa la misma lectura que la cotización y la reserva, así que la copia no puede diferir de lo que cobra la web.
+* **Respuesta:** lista de `{codigo, nombre, aplica_a, porcentaje, edad_min, edad_max}`. `edad_min` y `edad_max` son `null` en el descuento de socio. Los inactivos no se devuelven.
+
 ### `GET /api/v1/tipos-reserva`
 
 * **Descripción:** Público, sin sesión. Lista los tipos de reserva activos, ordenados por precio y nombre.
@@ -292,9 +307,10 @@ Todos son solo para `ADMIN`: sin token devuelven 401 y con otro rol, 403. Las ho
 
 ### `GET /api/v1/admin/cobros`
 
-* **Descripción:** Lo cobrado por día, separado en efectivo y Mercado Pago, con los totales del período.
+* **Descripción:** Lo cobrado por día, separado en efectivo, transferencia y Mercado Pago, con los totales del período.
 * **Parámetros Query:** `desde` y `hasta` (AAAA-MM-DD, ambos incluidos). Sin fechas devuelve la última semana, contando hoy. El rango máximo es de 92 días; un rango invertido o más largo devuelve 422.
-* **Efectivo:** `monto_cobrado` de los ingresos manuales, en el día en que se escaneó el ingreso.
+* **Efectivo:** `monto_cobrado` de los ingresos manuales pagados en efectivo, en el día en que se escaneó el ingreso. Los ingresos anteriores a la forma de pago (sin dato) cuentan como efectivo.
+* **Transferencia:** `monto_cobrado` de los ingresos manuales pagados por transferencia, en el mismo día.
 * **Mercado Pago:** Solo pagos de la tabla `pagos` con estado `approved`, en el día de la aprobación (o el de creación, si no hay fecha de aprobación). Si un pago se reembolsa entero, cambia de estado y deja de contarse. En una devolución parcial (cancelación con menos del 100 %) Mercado Pago lo deja aprobado, así que se cuenta el monto menos lo devuelto.
 * **Respuesta (200 OK):** Incluye todos los días del rango, también los que no tuvieron cobros.
 ```json
@@ -302,11 +318,12 @@ Todos son solo para `ADMIN`: sin token devuelven 401 y con otro rol, 403. Las ho
   "desde": "2026-11-03",
   "hasta": "2026-11-04",
   "total_efectivo": 2000.0,
+  "total_transferencia": 3000.0,
   "total_mercado_pago": 20000.25,
-  "total": 22000.25,
+  "total": 25000.25,
   "dias": [
-    { "fecha": "2026-11-03", "efectivo": 2000.0, "mercado_pago": 15000.0, "total": 17000.0 },
-    { "fecha": "2026-11-04", "efectivo": 0.0, "mercado_pago": 5000.25, "total": 5000.25 }
+    { "fecha": "2026-11-03", "efectivo": 2000.0, "transferencia": 3000.0, "mercado_pago": 15000.0, "total": 20000.0 },
+    { "fecha": "2026-11-04", "efectivo": 0.0, "transferencia": 0.0, "mercado_pago": 5000.25, "total": 5000.25 }
   ]
 }
 ```
@@ -317,7 +334,7 @@ Todos son solo para `ADMIN`: sin token devuelven 401 y con otro rol, 403. Las ho
 * **Descripción:** Ingresos aceptados por el servidor, del más nuevo al más viejo (Issue 26.6). Lo muestra "Historial de ingresos" del panel.
 * **Parámetros Query:** `desde` y `hasta` (AAAA-MM-DD, días de Buenos Aires, ambos incluidos). Sin fechas, hoy; con una sola, ese día. Máximo 92 días; un rango invertido o más largo devuelve 422. `skip` (desde 0) y `limit` (1 a 100, 20 por defecto).
 * **Qué no incluye:** los QR rechazados por clonación (quedan en `conflictos_sincronizacion`) ni los ingresos offline que todavía no se sincronizaron.
-* **Campos:** `fecha_hora_ingreso` en UTC; `reserva_id` es `null` en los ingresos manuales; `tipo_cliente` es `socio` o `visitante`; `tipo_ingreso` es `web` (QR) o `manual`.
+* **Campos:** `fecha_hora_ingreso` en UTC; `reserva_id` es `null` en los ingresos manuales; `tipo_cliente` es `socio` o `visitante`; `tipo_ingreso` es `web` (QR) o `manual`; `forma_pago` es `efectivo`, `transferencia` o `null` (en los ingresos con QR); `socio_no_valido` es el texto con los DNI de socios que no validaron al sincronizar (Issue 29.5) o `null`.
 ```json
 {
   "desde": "2026-11-17",
@@ -330,7 +347,9 @@ Todos son solo para `ADMIN`: sin token devuelven 401 y con otro rol, 403. Las ho
       "reserva_id": null,
       "personas": 3,
       "tipo_cliente": "visitante",
-      "tipo_ingreso": "manual"
+      "tipo_ingreso": "manual",
+      "forma_pago": "transferencia",
+      "socio_no_valido": null
     }
   ]
 }
@@ -404,6 +423,7 @@ Todas las rutas de `/admin/socios` exigen rol `ADMIN`.
 
 | Método y ruta | Qué hace |
 |---|---|
+| `GET /socios/padron` | Solo `SEGURIDAD` y `ADMIN`. Lista `{dni, membresia_vence}` de los socios activos, incluidos los de cuota vencida y los que no tienen vencimiento cargado (`membresia_vence` null, que el servidor juzga como cuota vencida). Los dados de baja no figuran. La PWA del guardia la guarda para verificar socios sin conexión (Issue 29.5). |
 | `GET /socios/validar/{dni}` | Público. Responde `valido` y, si no vale, el `motivo`: `NO_EXISTE`, `NO_ES_SOCIO` (también para los dados de baja) o `CUOTA_VENCIDA`. |
 | `GET /admin/socios?buscar=&estado=` | Padrón. `buscar`: comienzo del DNI (acepta puntos) o palabras del nombre, sin importar acentos ni mayúsculas. `estado`: `vigente`, `vencida` o `baja`. Sin parámetros devuelve todos. |
 | `POST /admin/socios` | Alta de un socio (Issue 13.4). Se crea siempre con rol `CLIENTE` y `is_socio = true`; un `rol` o `is_socio` enviado en el body se ignora. Pide `nombre`, `dni` (7 u 8 dígitos), `email`, `password` (8 a 72 bytes, no se recorta) y `membresia_vence` (obligatoria). Responde 201 con el socio, sin la contraseña. |
