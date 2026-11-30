@@ -1,4 +1,5 @@
 import { useId, useState, type FormEvent } from 'react';
+import { CampoContrasena } from '@/components/CampoContrasena';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -70,9 +71,8 @@ export function FormularioLogin({ roles, claseCampo, claseBoton }: FormularioLog
       </div>
       <div className="space-y-2">
         <Label htmlFor="password">Contraseña</Label>
-        <Input
+        <CampoContrasena
           id="password"
-          type="password"
           required
           autoComplete="current-password"
           value={password}
