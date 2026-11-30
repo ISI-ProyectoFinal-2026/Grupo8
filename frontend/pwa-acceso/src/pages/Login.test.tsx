@@ -37,7 +37,7 @@ function mostrar() {
 
 function completarYEnviar(identificador = '41234567', password = 'clave1234') {
   fireEvent.change(screen.getByLabelText(/dni o email/i), { target: { value: identificador } });
-  fireEvent.change(screen.getByLabelText(/contraseña/i), { target: { value: password } });
+  fireEvent.change(screen.getByLabelText('Contraseña'), { target: { value: password } });
   fireEvent.click(screen.getByRole('button', { name: /ingresar/i }));
 }
 

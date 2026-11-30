@@ -16,7 +16,8 @@ export async function iniciarSesion(
 ): Promise<void> {
   await page.goto(rutaLogin);
   await page.getByLabel('DNI o Email').fill(credenciales.email);
-  await page.getByLabel('Contraseña').fill(credenciales.password);
+  // exact: el botón de mostrar la contraseña también tiene "contraseña" en su nombre (28.4)
+  await page.getByLabel('Contraseña', { exact: true }).fill(credenciales.password);
   await page.getByRole('button', { name: 'Ingresar' }).click();
   await expect(page).not.toHaveURL(/\/login/);
 }

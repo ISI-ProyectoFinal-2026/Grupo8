@@ -60,7 +60,7 @@ async function ingresar() {
   // El login del guardia espera a leer IndexedDB antes de mostrarse
   await screen.findByLabelText(/dni o email/i);
   fireEvent.change(screen.getByLabelText(/dni o email/i), { target: { value: '41234567' } });
-  fireEvent.change(screen.getByLabelText(/contraseña/i), { target: { value: 'clave1234' } });
+  fireEvent.change(screen.getByLabelText('Contraseña'), { target: { value: 'clave1234' } });
   fireEvent.click(screen.getByRole('button', { name: 'Ingresar' }));
 }
 
@@ -110,6 +110,17 @@ describe('Inicio de sesión por app (Issue 23.1)', () => {
       expect(encabezadoWeb()).toBeNull();
       expect(loginWeb()).toBeNull();
     });
+  });
+
+  // 28.4: los tres logins comparten FormularioLogin, así que los tres tienen el botón para ver la contraseña
+  it.each(['/login', '/admin/login', '/acceso/login'])('%s tiene el botón para mostrar la contraseña', async (ruta) => {
+    await abrir(ruta);
+
+    expect((await screen.findByLabelText('Contraseña') as HTMLInputElement).type).toBe('password');
+    fireEvent.click(screen.getByRole('button', { name: 'Mostrar contraseña' }));
+
+    expect((screen.getByLabelText('Contraseña') as HTMLInputElement).type).toBe('text');
+    expect(screen.getByRole('button', { name: 'Ocultar contraseña' }).getAttribute('aria-pressed')).toBe('true');
   });
 
   describe('sin sesión, cada ruta protegida lleva al login de su app', () => {
