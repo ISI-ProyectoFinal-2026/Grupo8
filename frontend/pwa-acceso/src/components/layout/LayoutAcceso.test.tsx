@@ -162,12 +162,82 @@ describe('Marco de la app del guardia (24.5 y 26.1)', () => {
   it('"Cerrar sesión" está en la barra inferior y ya no hay menú en la barra superior (26.4)', () => {
     mostrar();
     expect(screen.queryByRole('button', { name: 'Abrir menú' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Cerrar sesión' })).toBeTruthy();
+  });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar sesión' }));
+  describe('cerrar sesión con confirmación (28.3)', () => {
+    const TITULO = '¿Está seguro de que desea cerrar sesión?';
+    const tocarCerrarSesion = () => fireEvent.click(screen.getByRole('button', { name: 'Cerrar sesión' }));
 
-    expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
-    // Y se borra la sesión guardada en IndexedDB (28.2)
-    expect(dbService.eliminarSesion).toHaveBeenCalled();
+    it('con conexión pide confirmar; al confirmar borra la sesión del dispositivo', async () => {
+      mostrar();
+      await screen.findByText('Todo sincronizado');
+
+      tocarCerrarSesion();
+      // Tocar el botón no alcanza: hasta confirmar la sesión sigue abierta
+      expect(screen.getByRole('dialog', { name: TITULO })).toBeTruthy();
+      expect(dbService.eliminarSesion).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }));
+
+      expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
+      // Y se borra la sesión guardada en IndexedDB (28.2)
+      expect(dbService.eliminarSesion).toHaveBeenCalled();
+    });
+
+    it('al cancelar no se cierra la sesión', async () => {
+      mostrar();
+      await screen.findByText('Todo sincronizado');
+
+      tocarCerrarSesion();
+      fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+
+      await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(dbService.eliminarSesion).not.toHaveBeenCalled();
+    });
+
+    it('con ingresos pendientes, el diálogo dice la cantidad que informa la cola del dispositivo', async () => {
+      vi.mocked(dbService.contarIngresosPendientes).mockResolvedValue(3);
+      mostrar();
+      await screen.findByText('3 ingresos pendientes');
+
+      tocarCerrarSesion();
+
+      expect(within(screen.getByRole('dialog')).getByText(/Tenés 3 ingresos pendientes de enviar/)).toBeTruthy();
+      // Advierte pero no bloquea: se puede confirmar
+      fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }));
+      expect(dbService.eliminarSesion).toHaveBeenCalled();
+    });
+
+    it('sin conexión muestra por qué no se puede y no cierra la sesión', async () => {
+      simularConexion(false);
+      mostrar();
+      await screen.findByText('Todo sincronizado');
+
+      expect(screen.getByText(/Sin conexión no se puede cerrar sesión/)).toBeTruthy();
+      tocarCerrarSesion();
+
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(dbService.eliminarSesion).not.toHaveBeenCalled();
+    });
+
+    it('al cortarse y volver la conexión, la explicación aparece y desaparece sola', async () => {
+      mostrar();
+      await screen.findByText('Todo sincronizado');
+      expect(screen.queryByText(/Sin conexión no se puede cerrar sesión/)).toBeNull();
+
+      simularConexion(false);
+      act(() => {
+        window.dispatchEvent(new Event('offline'));
+      });
+      expect(screen.getByText(/Sin conexión no se puede cerrar sesión/)).toBeTruthy();
+
+      simularConexion(true);
+      act(() => {
+        window.dispatchEvent(new Event('online'));
+      });
+      expect(screen.queryByText(/Sin conexión no se puede cerrar sesión/)).toBeNull();
+    });
   });
 
   describe('aviso de sesión vencida sin conexión (28.2)', () => {
