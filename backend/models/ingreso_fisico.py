@@ -40,6 +40,9 @@ class IngresoFisico(Base):
     forma_pago = Column(Enum(FormaPagoEnum, name="formapagoenum"), nullable=True)
     nombre = Column(String(120), nullable=True)
     dni = Column(String(20), nullable=True)
+    # Socios marcados en el registro manual que no validan (baja o cuota vencida): texto para el
+    # historial del panel. NULL = todo en orden o sin socios (29.5)
+    socio_no_valido = Column(String(500), nullable=True)
     # Dispositivo (PWA) que registró el ingreso: permite distinguir un reenvío de un QR clonado
     dispositivo_id = Column(String(64), nullable=True)
 

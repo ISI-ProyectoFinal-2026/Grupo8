@@ -8,7 +8,10 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider, TOKEN_KEY } from '@/context/AuthContext';
 import { dbService } from '@/services/dbService';
+import { sincronizarDescuentos } from '@/services/descuentosOffline';
+import { sincronizarPadron } from '@/services/padronOffline';
 import { syncService } from '@/services/syncService';
+import { sincronizarTiposReserva } from '@/services/tiposReservaOffline';
 import { LayoutAcceso } from './LayoutAcceso';
 
 vi.mock('@/services/dbService', () => ({
@@ -24,6 +27,11 @@ vi.mock('@/services/dbService', () => ({
 vi.mock('@/services/syncService', () => ({
   syncService: { iniciarBackgroundSync: vi.fn() },
 }));
+
+// Las descargas de tipos, descuentos y padrón se prueban en sus servicios; acá interesa cuándo las pide el marco
+vi.mock('@/services/tiposReservaOffline', () => ({ sincronizarTiposReserva: vi.fn() }));
+vi.mock('@/services/descuentosOffline', () => ({ sincronizarDescuentos: vi.fn() }));
+vi.mock('@/services/padronOffline', () => ({ sincronizarPadron: vi.fn() }));
 
 function base64Url(objeto: object) {
   return btoa(JSON.stringify(objeto)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
@@ -95,6 +103,31 @@ describe('Marco de la app del guardia (24.5 y 26.1)', () => {
     // Es el mismo nodo: la región ya estaba en el DOM y solo cambió su texto, que es lo que se anuncia
     expect(badge.textContent).toBe('Offline');
     expect(screen.queryByText('Online')).toBeNull();
+  });
+
+  it('descarga tipos de reserva, descuentos y padrón al abrir la app y cada vez que vuelve la red (29.2, 29.4, 29.5)', async () => {
+    const descargas = [sincronizarTiposReserva, sincronizarDescuentos, sincronizarPadron];
+    descargas.forEach((descarga) => vi.mocked(descarga).mockClear());
+
+    mostrar();
+    await screen.findByText('Todo sincronizado');
+    descargas.forEach((descarga) => expect(descarga).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    descargas.forEach((descarga) => expect(descarga).toHaveBeenCalledTimes(2));
+  });
+
+  it('sin conexión no intenta descargar nada (29.5)', async () => {
+    const descargas = [sincronizarTiposReserva, sincronizarDescuentos, sincronizarPadron];
+    descargas.forEach((descarga) => vi.mocked(descarga).mockClear());
+    simularConexion(false);
+
+    mostrar();
+    await screen.findByText('Todo sincronizado');
+
+    descargas.forEach((descarga) => expect(descarga).not.toHaveBeenCalled());
   });
 
   it('muestra "N ingresos pendientes" en una región role="status" propia (26.1)', async () => {

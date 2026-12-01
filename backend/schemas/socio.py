@@ -23,6 +23,17 @@ class SocioValidacion(BaseModel):
     condicion: Optional[CondicionPersonaEnum] = None
 
 
+class SocioPadron(BaseModel):
+    """
+    Una fila del padrón que se guarda en el dispositivo del guardia para verificar socios sin
+    conexión (29.5). Lleva el vencimiento y no si está vigente, así el dispositivo lo evalúa el
+    día que lo usa aunque el padrón se haya descargado antes.
+    """
+
+    dni: str
+    membresia_vence: Optional[date] = None
+
+
 def _validar_nombre(valor: str) -> str:
     if not valor:
         raise ValueError("El nombre es obligatorio.")

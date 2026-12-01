@@ -244,6 +244,20 @@ describe('Offline/Online integration — pérdida y recuperación de conexión (
     ]);
   });
 
+  it('Test 6c — los DNI de los socios viajan en el ingreso manual; sin ellos va una lista vacía (29.5)', async () => {
+    await dbService.registrarIngresoManual('40123456', 'Con Socios', 1, 'Espontaneo', 8000, 'EFECTIVO', ['40123456', '30111222']);
+    await dbService.registrarIngresoManual('40123457', 'Sin Socios', 0, 'Espontaneo', 5000);
+
+    await syncService.sincronizarIngresosPendientes();
+
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    const { ingresos } = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(ingresos.map((i: { dnis_socios: string[] }) => i.dnis_socios)).toEqual([
+      ['40123456', '30111222'],
+      [],
+    ]);
+  });
+
  it('Test 7 — éxito parcial: solo se borran de la cola los confirmados por el servidor', async () => {
     await dbService.registrarIngresoManual('11111111', 'Uno', 0, 'Espontaneo', 100);
     await dbService.registrarIngresoManual('22222222', 'Dos', 0, 'Espontaneo', 100);

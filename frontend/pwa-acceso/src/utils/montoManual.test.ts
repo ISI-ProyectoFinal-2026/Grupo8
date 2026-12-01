@@ -3,6 +3,7 @@ import type { DescuentoActivo } from '@/lib/descuentosActivos';
 import {
   calcularMontoManual,
   calcularMontoManualConDescuentos,
+  calcularMontoUnidadConDescuento,
 } from './montoManual';
 
 const CARPA = { precio: 5000, forma_cobro: 'POR_PERSONA' } as const;
@@ -145,5 +146,132 @@ describe('calcularMontoManualConDescuentos (29.4)', () => {
       [edad('adultos_jovenes', 10, 25, 35)]
     );
     expect(monto.total).toBe(1900);
+  });
+});
+
+describe('calcularMontoManualConDescuentos con socios (29.5)', () => {
+  const persona = (edad: number | null, socio: boolean) => ({ edad, socio });
+
+  it('a un socio se le aplica el descuento de socio', () => {
+    const monto = calcularMontoManualConDescuentos(
+      { precio: 5000 },
+      [persona(null, true), persona(null, false)],
+      1,
+      [SOCIO]
+    );
+    expect(monto.total).toBe(9000); // 4000 + 5000
+    expect(monto.descuento).toBe(1000);
+    expect(monto.personasConDescuento).toBe(1);
+  });
+
+  it('si le tocan edad y socio se usa solo el más alto, sin sumarlos', () => {
+    const edadAlta = [edad('menores', 50, 0, 11), SOCIO];
+    // 8 años: 50 % de menores le gana al 20 % de socio
+    expect(
+      calcularMontoManualConDescuentos(
+        { precio: 1000 },
+        [persona(8, true)],
+        1,
+        edadAlta
+      ).total
+    ).toBe(500);
+    // 30 años: solo corresponde el 20 % de socio
+    expect(
+      calcularMontoManualConDescuentos(
+        { precio: 1000 },
+        [persona(30, true)],
+        1,
+        edadAlta
+      ).total
+    ).toBe(800);
+  });
+
+  it('sin descuento de socio activo, marcar socio no cambia el precio', () => {
+    expect(
+      calcularMontoManualConDescuentos(
+        { precio: 1000 },
+        [persona(30, true)],
+        1,
+        [edad('menores', 50, 0, 11)]
+      ).total
+    ).toBe(1000);
+  });
+
+  it('multiplica por las noches antes de aplicar el descuento de socio', () => {
+    expect(
+      calcularMontoManualConDescuentos(
+        { precio: 5000 },
+        [persona(null, true)],
+        3,
+        [SOCIO]
+      ).total
+    ).toBe(12000);
+  });
+});
+
+describe('personas contadas por tramo de edad y tipos por unidad (29.5)', () => {
+  const MENORES: DescuentoActivo = {
+    codigo: 'menores',
+    nombre: 'Menores',
+    aplica_a: 'edad',
+    porcentaje: 50,
+    edad_min: 0,
+    edad_max: 11,
+  };
+  const SOCIO_20: DescuentoActivo = {
+    codigo: 'socio',
+    nombre: 'Socios',
+    aplica_a: 'socio',
+    porcentaje: 20,
+    edad_min: null,
+    edad_max: null,
+  };
+
+  it('una persona con el porcentaje de su tramo ya elegido paga ese descuento sin necesitar su edad', () => {
+    const monto = calcularMontoManualConDescuentos(
+      { precio: 1000 },
+      [
+        { edad: null, socio: false, porcentajeEdad: 50 },
+        { edad: null, socio: false },
+      ],
+      1,
+      [MENORES]
+    );
+    expect(monto.total).toBe(1500);
+    expect(monto.personasConDescuento).toBe(1);
+  });
+
+  it('si además es socio se usa el más alto, sin sumarlos', () => {
+    const monto = calcularMontoManualConDescuentos(
+      { precio: 1000 },
+      [{ edad: null, socio: true, porcentajeEdad: 10 }],
+      1,
+      [SOCIO_20]
+    );
+    expect(monto.total).toBe(800);
+  });
+
+  it('en una cabaña el titular socio recibe el descuento sobre todo el importe', () => {
+    const monto = calcularMontoUnidadConDescuento(CABANA, 2, true, [SOCIO_20]);
+    expect(monto.total).toBe(40000); // 25000 × 2 − 20 %
+    expect(monto.descuento).toBe(10000);
+    expect(monto.personasConDescuento).toBe(1);
+  });
+
+  it('en una cabaña, sin socio o sin descuento de socio activo, no hay descuento', () => {
+    expect(
+      calcularMontoUnidadConDescuento(CABANA, 2, false, [SOCIO_20]).total
+    ).toBe(50000);
+    expect(
+      calcularMontoUnidadConDescuento(CABANA, 2, true, [MENORES]).total
+    ).toBe(50000);
+  });
+
+  it('redondea al centavo, mitad hacia arriba, como el servidor', () => {
+    // 100,05 × 1 noche con 15 % = 85,0425 → 85,04
+    const monto = calcularMontoUnidadConDescuento({ precio: 100.05 }, 1, true, [
+      { ...SOCIO_20, porcentaje: 15 },
+    ]);
+    expect(monto.total).toBe(85.04);
   });
 });

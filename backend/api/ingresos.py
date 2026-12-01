@@ -14,6 +14,7 @@ from models.conflictos import ConflictosSincronizacion
 from models.ingreso_fisico import FormaPagoEnum, IngresoFisico, TipoIngresoEnum
 from models.reserva import Reserva
 from models.user import RoleEnum
+from services.socio_service import revisar_socios_de_ingreso
 from security.sync_schemas import (
     ErrorIngreso,
     IngresoManualItem,
@@ -157,7 +158,9 @@ def _procesar_item(db: Session, item: ItemIngreso) -> ResultadoItem:
         nuevo.monto_cobrado = item.monto_cobrado
         nuevo.forma_pago = FormaPagoEnum[item.forma_pago]
         nuevo.nombre = item.nombre
-        nuevo.dni = item.dni
+        nuevo.dni = item.dni.strip() or None
+        # Los socios marcados se revisan al día del ingreso; si alguno no valida solo se señala, el ingreso se guarda igual
+        nuevo.socio_no_valido = revisar_socios_de_ingreso(db, item.dnis_socios, dia_negocio(item.fecha_escaneo))
     db.add(nuevo)
     db.flush()  # acá salta el UNIQUE de jti si hay una carrera
     return "procesado"

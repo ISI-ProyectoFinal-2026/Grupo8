@@ -38,6 +38,7 @@ const ingreso = (cambios: Partial<IngresoAdmin> = {}): IngresoAdmin => ({
   tipo_cliente: 'socio',
   tipo_ingreso: 'web',
   forma_pago: null,
+  socio_no_valido: null,
   ...cambios,
 });
 
@@ -146,6 +147,29 @@ describe('Historial de ingresos del panel (26.6)', () => {
 
     // No hay columna de estado de sincronización: el servidor solo conoce lo que ya llegó
     expect(within(tabla).queryByText(/sincroniz|pendiente/i)).toBeNull();
+  });
+
+  it('señala los ingresos manuales con un socio que no validó, con el detalle (29.5)', async () => {
+    vi.mocked(obtenerHistorialIngresos).mockResolvedValue(
+      respuesta([
+        ingreso({
+          reserva_id: null,
+          tipo_ingreso: 'manual',
+          forma_pago: 'efectivo',
+          socio_no_valido: 'DNI 30111222: cuota vencida',
+        }),
+        ingreso({ reserva_id: null, tipo_ingreso: 'manual', forma_pago: 'efectivo' }),
+      ])
+    );
+
+    render(<HistorialIngresos />);
+
+    const tabla = await screen.findByRole('table');
+    const [, señalado, normal] = within(tabla).getAllByRole('row');
+    expect(
+      within(señalado).getByText(/Socio no válido: DNI 30111222: cuota vencida/)
+    ).toBeTruthy();
+    expect(within(normal).queryByText(/Socio no válido/)).toBeNull();
   });
 
   it('con un rango de varios días muestra la fecha junto a la hora', async () => {

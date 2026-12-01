@@ -13,20 +13,28 @@ import {
   type FormaPago,
 } from '@/lib/formaPago';
 import { formatearMonto } from '@/lib/cotizacion';
-import { pideEdad } from '@/lib/descuentosActivos';
 import {
   describirPrecio,
   esPorUnidad,
   validarCantidadParaTipo,
   validarNochesParaTipo,
 } from '@/lib/tiposReserva';
-import { MAX_NOCHES, validarEdad } from '@/lib/validaciones';
+import { formatearFecha } from '@/lib/fechas';
+import {
+  formatearFechaHora,
+  padronPuedeEstarDesactualizado,
+  verificarSocio,
+  type EstadoSocio,
+} from '@/lib/padronSocios';
+import { MAX_NOCHES, validarDni } from '@/lib/validaciones';
 import { validarAccesoQR } from '@/services/accessValidationService';
 import { MENSAJE_QR_FUERA_DE_FECHA } from '@/utils/vigenciaQR';
 import { dbService } from '@/services/dbService';
 import {
   calcularMontoManual,
   calcularMontoManualConDescuentos,
+  calcularMontoUnidadConDescuento,
+  type PersonaMonto,
 } from '@/utils/montoManual';
 
 /** Lo que muestra la confirmación (pantalla 4 del documento). */
@@ -40,6 +48,23 @@ interface IngresoRegistrado {
 const TIPO_ESPONTANEO = 'Espontaneo';
 const TIPO_CON_RESERVA = 'Manual con Reserva';
 
+/**
+ * Lo que se carga de cada persona marcada como socio (29.5): la primera es el titular y las
+ * demás son acompañantes que el guardia agrega con "Agregar socio". Quien no es socio no se carga:
+ * se cuenta por tramo de edad.
+ */
+interface PersonaForm {
+  esSocio: boolean;
+  dni: string; // solo de los acompañantes: el DNI del titular es el del formulario
+  aplicarIgual: boolean; // el guardia aplica el descuento aunque el padrón no lo confirme
+}
+
+const PERSONA_VACIA: PersonaForm = {
+  esSocio: false,
+  dni: '',
+  aplicarIgual: false,
+};
+
 const FORMULARIO_VACIO = {
   dni: '',
   nombre: '',
@@ -48,7 +73,8 @@ const FORMULARIO_VACIO = {
   codigo: '', // texto del QR de la reserva; solo se pide en "Manual con Reserva"
   tipoReservaId: '', // tipo de reserva elegido; solo sin reserva y con los tipos ya descargados (29.2)
   noches: '0',
-  edades: [] as string[], // edad de cada persona (titular y acompañantes); solo si hay descuentos por edad (29.4)
+  personas: [] as PersonaForm[], // el titular y los acompañantes que son socios; solo si hay descuento de socio (29.5)
+  tramos: {} as Record<string, string>, // personas por tramo de edad (código del descuento → cantidad); solo si hay descuentos por edad (29.4)
   monto: '',
   formaPago: FORMA_PAGO_POR_DEFECTO, // cómo pagó el visitante (29.3)
   montoEditado: false, // el guardia cambió el monto a mano: deja de recalcularse solo
@@ -60,11 +86,33 @@ const CAMPOS_QUE_CAMBIAN_EL_MONTO: string[] = [
   'tipoReservaId',
   'noches',
   'acompanantes',
-  'edades',
+  'personas',
+  'tramos',
 ];
 
 const etiquetaPersona = (indice: number) =>
-  indice === 0 ? 'titular' : `acompañante ${indice}`;
+  indice === 0 ? 'titular' : `socio acompañante ${indice}`;
+
+const soloDigitos = (valor: string) => valor.replace(/\D/g, '');
+
+const textoRevision = (
+  revision: EstadoSocio | { estado: 'SIN_DNI' }
+): string => {
+  switch (revision.estado) {
+    case 'VIGENTE':
+      return `Socio vigente (cuota hasta el ${formatearFecha(revision.vence)}).`;
+    case 'VENCIDA':
+      return revision.vence
+        ? `Socio con la cuota vencida el ${formatearFecha(revision.vence)}: no se aplica el descuento.`
+        : 'Socio con la cuota vencida: no se aplica el descuento.';
+    case 'NO_FIGURA':
+      return 'No figura en el padrón guardado: no se aplica el descuento.';
+    case 'SIN_PADRON':
+      return 'Este dispositivo todavía no descargó el padrón de socios: no se puede verificar.';
+    default:
+      return 'Ingresá el DNI para verificar al socio.';
+  }
+};
 
 /**
  * Registro manual de la app del guardia (/acceso/manual), con cobro en efectivo.
@@ -113,33 +161,137 @@ export default function RegistroManual() {
     []
   );
   const descuentos = descuentosGuardados?.lista ?? [];
-  // Por persona, con un descuento por edad activo, hay que cargar la edad de cada una
+  // Por persona (carpa, espontáneo) los descuentos se cuentan por persona; por unidad (cabaña, casa)
+  // solo cuenta si el titular es socio
   const porPersona = usaTipos && !!tipoElegido && !esPorUnidad(tipoElegido);
-  const pedirEdades = porPersona && pideEdad(descuentos);
+  const porUnidad = usaTipos && !!tipoElegido && esPorUnidad(tipoElegido);
+  const tramosEdad = porPersona
+    ? descuentos.filter((d) => d.aplica_a === 'edad')
+    : [];
+  const pedirEdades = tramosEdad.length > 0;
   const sinDescuentosDescargados =
-    porPersona &&
+    (porPersona || porUnidad) &&
     descuentosGuardados !== undefined &&
     descuentosGuardados.lista === null;
-  const edades = Array.from(
-    { length: personasSinReserva },
-    (_, i) => form.edades[i] ?? ''
+  const hayDescuentoSocio = descuentos.some((d) => d.aplica_a === 'socio');
+  const pedirSocios = (porPersona || porUnidad) && hayDescuentoSocio;
+  const pedirPersonas = pedirEdades || pedirSocios;
+
+  // Titular y acompañantes socios: la lista solo tiene a quienes se marcaron
+  const titularForm = pedirSocios
+    ? (form.personas[0] ?? PERSONA_VACIA)
+    : PERSONA_VACIA;
+  const sociosAcompanantes =
+    pedirSocios && porPersona
+      ? form.personas.slice(1, 1 + form.acompanantes)
+      : [];
+  const personasForm: PersonaForm[] = [titularForm, ...sociosAcompanantes];
+  const cantidadSocios =
+    (titularForm.esSocio ? 1 : 0) + sociosAcompanantes.length;
+  // Las demás personas no se cargan una por una: se cuentan por tramo de edad
+  const sinSocio = Math.max(personasSinReserva - cantidadSocios, 0);
+  const cantidadEnTramo = (codigo: string) =>
+    Math.max(parseInt(form.tramos[codigo] ?? '', 10) || 0, 0);
+  const enTramos = tramosEdad.reduce(
+    (suma, d) => suma + cantidadEnTramo(d.codigo),
+    0
   );
-  const edadesCompletas = edades.every((edad) => validarEdad(edad) === null);
+  const tramosExcedidos = pedirEdades && enTramos > sinSocio;
+
+  // Padrón de socios guardado en el dispositivo (29.5). padron = null: nunca se descargó
+  const padronGuardado = useLiveQuery(
+    async () => ({ padron: await dbService.obtenerPadronSocios() }),
+    []
+  );
+  const padron = padronGuardado?.padron ?? null;
+  const dniDe = (indice: number) =>
+    (indice === 0 ? form.dni : personasForm[indice].dni).trim();
+  // Lo que dice el padrón de cada persona marcada como socio; null si no se marcó
+  const revisiones: Array<EstadoSocio | { estado: 'SIN_DNI' } | null> =
+    personasForm.map((persona, i) => {
+      if (!pedirSocios || !persona.esSocio) return null;
+      return dniDe(i)
+        ? verificarSocio(padron, dniDe(i))
+        : { estado: 'SIN_DNI' };
+    });
+  // El descuento de socio se aplica si el padrón lo confirma o si el guardia decidió aplicarlo igual
+  const aplicaSocio = (indice: number) => {
+    const revision = revisiones[indice];
+    if (!revision) return false;
+    if (revision.estado === 'VIGENTE') return true;
+    return revision.estado !== 'SIN_DNI' && personasForm[indice].aplicarIgual;
+  };
+
+  const cambiarPersona = (indice: number, cambios: Partial<PersonaForm>) =>
+    cambiar(
+      'personas',
+      personasForm.map((persona, i) =>
+        i === indice ? { ...persona, ...cambios } : persona
+      )
+    );
+  const agregarSocio = () =>
+    cambiar('personas', [...personasForm, { ...PERSONA_VACIA, esSocio: true }]);
+  const quitarSocio = (indice: number) =>
+    cambiar(
+      'personas',
+      personasForm.filter((_, i) => i !== indice)
+    );
+  // Un tramo no puede tener más personas que las que quedan sin contar a los socios y a los otros tramos
+  const cambiarTramo = (codigo: string, valor: string) => {
+    const disponibles = sinSocio - (enTramos - cantidadEnTramo(codigo));
+    const cantidad = Math.min(
+      Math.max(parseInt(valor, 10) || 0, 0),
+      Math.max(disponibles, 0)
+    );
+    cambiar('tramos', {
+      ...form.tramos,
+      [codigo]: valor === '' ? '' : String(cantidad),
+    });
+  };
+  // Con socios marcados, se avisa que el padrón puede no estar al día (sin conexión o de hace más de un día)
+  const avisoPadron =
+    padron &&
+    revisiones.some((revision) => revision !== null) &&
+    padronPuedeEstarDesactualizado(padron, enLinea)
+      ? `Padrón guardado el ${formatearFechaHora(padron.descargado_en)}. Puede estar desactualizado: si el visitante dice ser socio y no figura, revisalo con el listado de socios del panel.`
+      : null;
 
   const nochesValidas =
     !!tipoElegido && validarNochesParaTipo(form.noches, tipoElegido) === null;
+  const personasMonto: PersonaMonto[] = [
+    ...personasForm.flatMap((persona, i) =>
+      persona.esSocio ? [{ edad: null, socio: aplicaSocio(i) }] : []
+    ),
+    ...tramosEdad.flatMap((d) =>
+      Array.from({ length: cantidadEnTramo(d.codigo) }, () => ({
+        edad: null,
+        socio: false,
+        porcentajeEdad: d.porcentaje,
+      }))
+    ),
+  ];
+  // El resto de las personas paga el precio completo
+  while (personasMonto.length < personasSinReserva)
+    personasMonto.push({ edad: null, socio: false });
   const conDescuentos =
-    tipoElegido && pedirEdades && nochesValidas && edadesCompletas
-      ? calcularMontoManualConDescuentos(
-          tipoElegido,
-          edades.map(Number),
-          Number(form.noches),
-          descuentos
-        )
+    tipoElegido && pedirPersonas && nochesValidas && !tramosExcedidos
+      ? porUnidad
+        ? calcularMontoUnidadConDescuento(
+            tipoElegido,
+            Number(form.noches),
+            aplicaSocio(0),
+            descuentos
+          )
+        : calcularMontoManualConDescuentos(
+            tipoElegido,
+            personasMonto,
+            Number(form.noches),
+            descuentos
+          )
       : null;
   const montoCalculado =
     conDescuentos?.total ??
-    (tipoElegido && nochesValidas && !pedirEdades
+    (tipoElegido && nochesValidas && !pedirPersonas
       ? calcularMontoManual(
           tipoElegido,
           personasSinReserva,
@@ -188,7 +340,12 @@ export default function RegistroManual() {
     evento.preventDefault();
     setError(null);
 
-    if (!form.dni.trim() || !form.nombre.trim()) {
+    if (!form.nombre.trim()) {
+      setError('Completá el nombre del visitante.');
+      return;
+    }
+    // Sin socios marcados el DNI es opcional; con reserva sí hace falta para vincular el ingreso
+    if (conReserva && !form.dni.trim()) {
       setError('Completá el DNI y el nombre del visitante.');
       return;
     }
@@ -205,12 +362,32 @@ export default function RegistroManual() {
         return;
       }
       if (pedirEdades) {
-        const indiceSinEdad = edades.findIndex(
-          (edad) => validarEdad(edad) !== null
-        );
-        if (indiceSinEdad !== -1) {
+        if (tramosExcedidos) {
           setError(
-            `Ingresá una edad válida para el ${etiquetaPersona(indiceSinEdad)}.`
+            'Los tramos de edad suman más personas de las que hay sin contar a los socios.'
+          );
+          return;
+        }
+      }
+      if (pedirSocios) {
+        // Cada persona marcada como socio necesita su DNI para verificarla
+        const indiceSinDni = personasForm.findIndex(
+          (persona, i) => persona.esSocio && validarDni(dniDe(i)) !== null
+        );
+        if (indiceSinDni !== -1) {
+          setError(
+            `Ingresá el DNI del ${etiquetaPersona(indiceSinDni)} (7 u 8 dígitos).`
+          );
+          return;
+        }
+        // Dos personas no pueden tener el mismo DNI: sería un error de carga
+        const dnis = personasForm
+          .map((persona, i) => (persona.esSocio ? dniDe(i) : null))
+          .filter((dni): dni is string => dni !== null);
+        const repetido = dnis.find((dni, i) => dnis.indexOf(dni) !== i);
+        if (repetido) {
+          setError(
+            `El DNI ${repetido} está cargado en más de una persona: cada socio tiene el suyo.`
           );
           return;
         }
@@ -261,12 +438,18 @@ export default function RegistroManual() {
         personas = validacion.payload.cantidad_personas;
       } else {
         idLocal = await dbService.registrarIngresoManual(
-          form.dni.trim(),
+          // Sin reserva el DNI solo se guarda si el titular se marcó como socio
+          titularForm.esSocio ? form.dni.trim() : '',
           form.nombre.trim(),
           form.acompanantes,
           form.tipo,
           monto,
-          form.formaPago
+          form.formaPago,
+          // Los socios a los que se les aplicó el descuento: el servidor los revisa al sincronizar
+          personasForm
+            .map((_, i) => i)
+            .filter(aplicaSocio)
+            .map(dniDe)
         );
       }
 
@@ -370,19 +553,22 @@ export default function RegistroManual() {
             CAMPING LLENO: no se pueden registrar más ingresos.
           </p>
         )}
-        <div className="space-y-2">
-          <Label htmlFor="manual-dni" className="text-base">
-            DNI / Pasaporte
-          </Label>
-          <Input
-            id="manual-dni"
-            type="text"
-            value={form.dni}
-            onChange={(e) => cambiar('dni', e.target.value)}
-            className="h-12 text-base"
-            required
-          />
-        </div>
+        {/* Sin reserva el DNI solo se pide si el titular es socio (abajo, con los descuentos) */}
+        {conReserva && (
+          <div className="space-y-2">
+            <Label htmlFor="manual-dni" className="text-base">
+              DNI / Pasaporte
+            </Label>
+            <Input
+              id="manual-dni"
+              type="text"
+              value={form.dni}
+              onChange={(e) => cambiar('dni', e.target.value)}
+              className="h-12 text-base"
+              required
+            />
+          </div>
+        )}
         <div className="space-y-2">
           <Label htmlFor="manual-nombre" className="text-base">
             Nombre completo
@@ -491,9 +677,7 @@ export default function RegistroManual() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="manual-noches" className="text-base">
-                {tipoElegido && esPorUnidad(tipoElegido)
-                  ? `Noches (mín. 1, máx. ${MAX_NOCHES})`
-                  : `Noches (0 = pasa el día, máx. ${MAX_NOCHES})`}
+                Noches
               </Label>
               <Input
                 id="manual-noches"
@@ -518,46 +702,194 @@ export default function RegistroManual() {
             monto a mano.
           </p>
         )}
-        {pedirEdades && (
+        {pedirPersonas && (
           <fieldset className="space-y-3 rounded-2xl border border-tierra-200/70 px-4 py-3">
-            <legend className="px-1 text-base font-medium">
-              Edad de cada persona
-            </legend>
-            <p className="text-sm text-muted-foreground">
-              Hay descuentos por edad activos: la edad de cada persona define
-              cuánto paga.
-            </p>
-            <div className="grid grid-cols-2 gap-3">
-              {edades.map((edad, indice) => (
-                <div key={indice} className="space-y-2">
-                  <Label
-                    htmlFor={`manual-edad-${indice}`}
-                    className="text-base"
+            <legend className="px-1 text-base font-medium">Descuentos</legend>
+            {pedirSocios && (
+              <div className="space-y-2">
+                {personasForm.map((persona, indice) => {
+                  const quien = etiquetaPersona(indice);
+                  const revision = revisiones[indice];
+                  const titulo =
+                    indice === 0 ? 'Titular' : `Socio acompañante ${indice}`;
+                  const esTitular = indice === 0;
+                  return (
+                    <div
+                      key={indice}
+                      role="group"
+                      aria-label={titulo}
+                      className="space-y-2 rounded-xl border border-tierra-200/70 px-3 py-2"
+                    >
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                        {esTitular ? (
+                          <div className="flex items-center gap-2">
+                            <input
+                              id="manual-socio-0"
+                              aria-label="El titular es socio"
+                              type="checkbox"
+                              checked={persona.esSocio}
+                              onChange={(e) =>
+                                cambiarPersona(0, {
+                                  esSocio: e.target.checked,
+                                  aplicarIgual: false,
+                                })
+                              }
+                              className="h-5 w-5"
+                            />
+                            <Label
+                              htmlFor="manual-socio-0"
+                              className="text-base"
+                            >
+                              El titular es socio
+                            </Label>
+                          </div>
+                        ) : (
+                          <>
+                            <p className="text-sm font-medium text-bosque-800">
+                              {titulo}
+                            </p>
+                            <div className="flex min-w-[10rem] flex-1 items-center gap-2">
+                              <Label
+                                htmlFor={`manual-socio-dni-${indice}`}
+                                className="text-base"
+                              >
+                                DNI
+                              </Label>
+                              <Input
+                                id={`manual-socio-dni-${indice}`}
+                                aria-label={`DNI del ${quien}`}
+                                type="text"
+                                inputMode="numeric"
+                                maxLength={8}
+                                value={persona.dni}
+                                onChange={(e) =>
+                                  cambiarPersona(indice, {
+                                    dni: soloDigitos(e.target.value),
+                                    aplicarIgual: false,
+                                  })
+                                }
+                                className="h-11 text-base"
+                              />
+                            </div>
+                          </>
+                        )}
+                        {esTitular && persona.esSocio && (
+                          <div className="flex min-w-[10rem] flex-1 items-center gap-2">
+                            <Label
+                              htmlFor="manual-socio-dni-0"
+                              className="text-base"
+                            >
+                              DNI
+                            </Label>
+                            <Input
+                              id="manual-socio-dni-0"
+                              aria-label="DNI del titular"
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={8}
+                              value={form.dni}
+                              onChange={(e) => {
+                                cambiar('dni', soloDigitos(e.target.value));
+                                cambiarPersona(0, { aplicarIgual: false });
+                              }}
+                              className="h-11 text-base"
+                            />
+                          </div>
+                        )}
+                        {!esTitular && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            className="h-11"
+                            aria-label={`Quitar al ${quien}`}
+                            onClick={() => quitarSocio(indice)}
+                          >
+                            Quitar
+                          </Button>
+                        )}
+                      </div>
+                      {revision && (
+                        <p className="text-sm">{textoRevision(revision)}</p>
+                      )}
+                      {revision &&
+                        revision.estado !== 'VIGENTE' &&
+                        revision.estado !== 'SIN_DNI' && (
+                          <div className="flex items-center gap-2">
+                            <input
+                              id={`manual-socio-igual-${indice}`}
+                              type="checkbox"
+                              checked={persona.aplicarIgual}
+                              onChange={(e) =>
+                                cambiarPersona(indice, {
+                                  aplicarIgual: e.target.checked,
+                                })
+                              }
+                              className="h-5 w-5"
+                            />
+                            <Label
+                              htmlFor={`manual-socio-igual-${indice}`}
+                              className="text-base"
+                            >
+                              Aplicar el descuento de todas formas
+                            </Label>
+                          </div>
+                        )}
+                    </div>
+                  );
+                })}
+                {porPersona &&
+                  sociosAcompanantes.length < form.acompanantes && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-11"
+                      onClick={agregarSocio}
+                    >
+                      Agregar socio acompañante
+                    </Button>
+                  )}
+              </div>
+            )}
+            {pedirEdades && sinSocio > 0 && (
+              <div className="space-y-2">
+                <p className="text-sm text-muted-foreground">
+                  ¿Cuántas personas hay de esta de edad? No cuentes a
+                  los socios que ya cargaste. Descuentos no apilables.
+                </p>
+                {tramosEdad.map((d) => (
+                  <div
+                    key={d.codigo}
+                    className="flex items-center justify-between gap-3"
                   >
-                    {indice === 0
-                      ? 'Edad del titular'
-                      : `Edad del acompañante ${indice}`}
-                  </Label>
-                  <Input
-                    id={`manual-edad-${indice}`}
-                    type="number"
-                    inputMode="numeric"
-                    min="0"
-                    max="120"
-                    value={edad}
-                    onChange={(e) =>
-                      cambiar(
-                        'edades',
-                        edades.map((actual, i) =>
-                          i === indice ? e.target.value : actual
-                        )
-                      )
-                    }
-                    className="h-12 text-base"
-                  />
-                </div>
-              ))}
-            </div>
+                    <Label
+                      htmlFor={`manual-tramo-${d.codigo}`}
+                      className="text-base"
+                    >
+                      {`${d.nombre} (${d.edad_min} a ${d.edad_max} años) · ${d.porcentaje} %`}
+                    </Label>
+                    <Input
+                      id={`manual-tramo-${d.codigo}`}
+                      type="number"
+                      inputMode="numeric"
+                      min="0"
+                      max={sinSocio}
+                      value={form.tramos[d.codigo] ?? ''}
+                      placeholder="0"
+                      onChange={(e) => cambiarTramo(d.codigo, e.target.value)}
+                      className="h-11 w-24 shrink-0 text-base"
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+            {avisoPadron && (
+              <p
+                role="status"
+                className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+              >
+                {avisoPadron}
+              </p>
+            )}
           </fieldset>
         )}
         <div className="space-y-2">
@@ -592,11 +924,13 @@ export default function RegistroManual() {
               {conDescuentos && conDescuentos.personasConDescuento > 0 && (
                 <>
                   {' '}
-                  Incluye descuento por edad en{' '}
-                  {conDescuentos.personasConDescuento}{' '}
-                  {conDescuentos.personasConDescuento === 1
-                    ? 'persona'
-                    : 'personas'}{' '}
+                  {porUnidad
+                    ? 'Incluye el descuento de socio'
+                    : `Incluye descuento en ${conDescuentos.personasConDescuento} ${
+                        conDescuentos.personasConDescuento === 1
+                          ? 'persona'
+                          : 'personas'
+                      }`}{' '}
                   (−{formatearMonto(conDescuentos.descuento)}).
                 </>
               )}

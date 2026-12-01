@@ -1,6 +1,7 @@
 import { db, type HistorialIngreso } from '../db/db';
 import { FORMA_PAGO_POR_DEFECTO, type FormaPago } from '../lib/formaPago';
 import type { DescuentoActivo } from '../lib/descuentosActivos';
+import type { PadronGuardado } from '../lib/padronSocios';
 import type { TipoReserva } from '../lib/tiposReserva';
 import type { IJwtPayload } from '../types/security';
 import { generarJti } from '../utils/jti';
@@ -134,6 +135,20 @@ export const dbService = {
     return Array.isArray(config?.valor) ? (config.valor as DescuentoActivo[]) : null;
   },
 
+  /** Padrón de socios (DNI y vencimiento), para verificar socios en el registro manual sin conexión (29.5). */
+  async guardarPadronSocios(padron: PadronGuardado): Promise<void> {
+    await db.configuracion.put({ clave: 'padron_socios', valor: padron });
+  },
+
+  /** El último padrón guardado en el dispositivo; null si nunca se descargó. */
+  async obtenerPadronSocios(): Promise<PadronGuardado | null> {
+    const config = await db.configuracion.get('padron_socios');
+    const valor = config?.valor as Partial<PadronGuardado> | undefined;
+    return valor && typeof valor.socios === 'object' && typeof valor.descargado_en === 'string'
+      ? (valor as PadronGuardado)
+      : null;
+  },
+
   // ==========================================
   // STORES: INGRESOS PENDIENTES (OFFLINE)
   // ==========================================
@@ -237,7 +252,8 @@ export const dbService = {
     acompanantes: number,
     tipoVisita: string,
     montoCobrado = 0,
-    formaPago: FormaPago = FORMA_PAGO_POR_DEFECTO
+    formaPago: FormaPago = FORMA_PAGO_POR_DEFECTO,
+    dnisSocios: string[] = []
   ): Promise<string> {
     // El id se genera una sola vez acá y queda guardado, así los reintentos mandan siempre el mismo
     const jti = generarJti('manual');
@@ -250,6 +266,8 @@ export const dbService = {
       cantidad_personas: acompanantes + 1,
       monto_cobrado: Math.round(montoCobrado * 100) / 100,
       forma_pago: formaPago,
+      // DNI de las personas a las que se les aplicó el descuento de socio: el servidor los revisa al sincronizar (29.5)
+      dnis_socios: dnisSocios,
       typ: 'manual'
     };
   

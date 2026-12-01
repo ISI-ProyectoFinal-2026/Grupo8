@@ -34,6 +34,7 @@ interface IngresoManualPayload extends IngresoBase {
   tipo_ingreso: 'MANUAL';
   monto_cobrado: number;
   forma_pago: FormaPago;
+  dnis_socios: string[];
   nombre: string;
   dni: string;
 }
@@ -83,6 +84,8 @@ const construirIngreso = (p: Pendiente, dispositivoId: string): IngresoPayload =
       monto_cobrado: Number(datos.monto_cobrado ?? 0),
       // Los ingresos que ya estaban en la cola antes de la 29.3 no la traen: eran en efectivo
       forma_pago: normalizarFormaPago(datos.forma_pago),
+      // Los ingresos anteriores a la 29.5 no marcaron socios
+      dnis_socios: Array.isArray(datos.dnis_socios) ? datos.dnis_socios : [],
       nombre: datos.nombre,
       dni: datos.dni,
     };
