@@ -85,7 +85,26 @@ Si el código es válido, se aprueba el acceso mostrando una pantalla verde; de 
 ### 2.4. Ingresos Manuales y Control de Aforo
 
 La PWA incluye un tablero que muestra en tiempo real cuántas personas han ingresado.
-Desde "Registro manual", en la barra inferior, el guardia registra ingresos espontáneos (personas sin reserva previa) o gestiona contingencias. Al guardar se muestra "Ingreso registrado" con el ID local del ingreso; "Aceptar" vuelve al escáner.
+Desde "Registro manual", en la barra inferior, el guardia registra ingresos espontáneos (personas sin reserva previa) o gestiona contingencias. Al guardar se muestra "Ingreso registrado" con el ID local del ingreso; "Aceptar" vuelve al escáner. Todo funciona sin conexión: el ingreso queda en el celular y se envía cuando vuelve la señal.
+
+**Manual con reserva.** Se elige "Manual con Reserva", se completan el DNI y el nombre del visitante y se pega el código de la reserva (el texto del QR). El código se verifica en el celular, sin Internet. Si es de otro día, está vencido, fue modificado o la reserva está cancelada, se avisa y no se guarda; si la reserva ya ingresó, se muestra "Esta reserva ya ingresó". La cantidad de personas la define la reserva.
+
+**Espontáneo (sin reserva).** Se completan el nombre y los acompañantes y se elige el tipo de reserva y las noches (0 = pasa el día). El monto se calcula solo con los precios guardados en el celular y el guardia lo puede corregir a mano. Si el celular todavía no descargó los tipos de reserva, se avisa y el monto se ingresa a mano. Un tipo por persona cobra precio × personas × noches (pasar el día cuenta como una jornada); una cabaña o casa cobra precio × noches, sin importar cuántas personas sean.
+
+**Forma de pago.** Se elige "Efectivo" (por defecto) o "Transferencia". El resumen de cobros del panel las muestra por separado.
+
+**Descuentos.** El celular guarda los descuentos activos del panel y los aplica al monto:
+* **Por edad:** se indica cuántas personas entran en cada tramo (por ejemplo "Menores de 12"), sin cargar la edad de cada una. Cada tramo no puede tener más personas que las que hay.
+* **Por socio:** se marca "El titular es socio" y debajo aparece el campo DNI, que solo acepta números y es obligatorio al marcarlo. Los acompañantes socios se suman con "Agregar socio acompañante": cada uno tiene su fila de DNI y se puede quitar. Quien no es socio no se carga; con muchos acompañantes y ningún socio no aparece ninguna casilla extra. En una cabaña o casa solo se pregunta por el titular y el descuento va sobre el total.
+* **No se suman:** cada persona recibe un solo descuento, el más alto. Si un socio es menor y su tramo descuenta más, se lo cuenta en el tramo y no como socio.
+
+**Verificación del socio.** El DNI se compara con una copia del padrón de socios guardada en el celular, que se descarga al abrir la app y cada vez que vuelve la conexión. Puede decir:
+* **Socio vigente:** se aplica el descuento.
+* **Socio con la cuota vencida:** con la fecha de vencimiento, o sin fecha si nunca se cargó; no se aplica el descuento.
+* **No figura en el padrón guardado:** no se aplica el descuento.
+* **El celular todavía no descargó el padrón:** no se puede verificar.
+
+En los tres últimos casos el guardia puede marcar "Aplicar el descuento de todas formas". Sin conexión, o con un padrón de más de un día, se avisa que la copia puede estar desactualizada: si el visitante dice ser socio y no figura, se revisa en el listado de socios del panel. Dos personas no pueden cargar el mismo DNI.
 El sistema evalúa la capacidad máxima localmente y, si el camping se llena, desactiva automáticamente el botón de escaneo para evitar la sobreventa de lugares.
 
 ### 2.5. Sincronización Automática
@@ -122,7 +141,7 @@ El sistema no permite registrar la salida de más personas de las que hay dentro
 
 ### 3.3. Resumen de Cobros
 
-Debajo del monitor, en la pantalla de Inicio, se muestra lo cobrado en la última semana: el total en efectivo (ingresos manuales registrados por los guardias), el total por Mercado Pago (solo pagos aprobados) y el total general, con el detalle día por día.
+Debajo del monitor, en la pantalla de Inicio, se muestra lo cobrado en la última semana: el total en efectivo y el total por transferencia (ingresos manuales registrados por los guardias, según la forma de pago elegida), el total por Mercado Pago (solo pagos aprobados) y el total general, con el detalle día por día.
 Se puede elegir otro período con las fechas "Desde" y "Hasta", de hasta 92 días.
 
 ### 3.4. Gestión de Reservas
@@ -153,7 +172,7 @@ Después de revisar el caso, el administrador aprieta "Resolver incidente" (pued
 
 ### 3.7. Historial de Ingresos
 
-La sección "Historial de ingresos" lista los ingresos al camping de todos los guardias, los más nuevos primero, de a 20 por página: hora de escaneo (de Buenos Aires), reserva o "Manual", personas, socio o visitante, y tipo de ingreso (web o manual). Muestra hoy por defecto; con "Desde" y "Hasta" se elige un día o un período de hasta 92 días.
+La sección "Historial de ingresos" lista los ingresos al camping de todos los guardias, los más nuevos primero, de a 20 por página: hora de escaneo (de Buenos Aires), reserva o "Manual", personas, socio o visitante, tipo de ingreso (web o manual) y, en los manuales, la forma de pago. Si el guardia aplicó el descuento de socio a un DNI que al sincronizar no resultó ser de un socio vigente, el ingreso muestra "Socio no válido" con el detalle de cada DNI (por ejemplo "DNI 30123456: cuota vencida"); el ingreso se guarda igual, la etiqueta es para revisarlo. Muestra hoy por defecto; con "Desde" y "Hasta" se elige un día o un período de hasta 92 días.
 
 Los ingresos que un guardia registró sin conexión aparecen recién cuando su celular se sincroniza. Los intentos rechazados por QR clonado no figuran: se ven en "Alertas".
 

@@ -267,6 +267,21 @@ La PWA emplea IndexedDB envuelta en promesas con la librería Dexie.js (archivo 
 
 
 
+### 5.5. Registro Manual en la PWA (Issue 29)
+
+Pantalla `pages/RegistroManual.tsx`. Con reserva (29.1) pide el código del QR y lo verifica con `validarAccesoQR`, la misma función del escáner, así que sirve sin conexión y rechaza códigos inválidos, fuera de fecha, cancelados o ya ingresados. Sin reserva (29.2 a 29.5) calcula el monto en el dispositivo.
+
+* **Datos guardados para trabajar sin conexión:** tres claves de la tabla `configuracion` (Dexie): `tipos_reserva`, `descuentos_activos` y `padron_socios`. `LayoutAcceso` las descarga al montarse y cada vez que vuelve la conexión (`sincronizarTiposReserva`, `sincronizarDescuentos` y `sincronizarPadron`). Una descarga fallida no pisa lo guardado ni lanza errores, y una lista con formato inesperado no se guarda. `null` significa "nunca se descargó" y la pantalla lo avisa. El padrón usa el token del guardia: un 401 emite `AUTH_EXPIRED_EVENT`.
+* **Monto (`utils/montoManual.ts`):** repite la regla de `PricingService` para que el total sea el que cobraría la web. Por persona: precio × max(noches, 1) y a cada persona se le aplica su descuento; por unidad: precio × noches. Cada persona recibe un solo descuento, el más alto entre el de edad y el de socio. El importe de cada una se redondea al centavo (mitad hacia arriba) antes de sumar y todo se calcula en centavos enteros. Al servidor solo viaja el monto cobrado, que el guardia puede corregir a mano; si lo edita, deja de recalcularse hasta que cambie un dato que lo afecta.
+* **Descuentos por edad contados por tramo:** el formulario pide cuántas personas hay en cada descuento por edad activo, no la edad de cada una. Así no crece con el número de acompañantes. `PersonaMonto.porcentajeEdad` permite calcular con el porcentaje ya elegido; un tramo no puede superar a las personas que quedan sin contar a los socios (el campo lo limita y `guardar` lo valida).
+* **Socios:** solo se cargan las personas marcadas como socio (el titular con su DNI debajo de la casilla y los acompañantes con "Agregar socio acompañante"). En un tipo por unidad solo se pregunta por el titular y se usa `calcularMontoUnidadConDescuento`. Los DNI de los socios son numéricos (7 u 8 dígitos) y no pueden repetirse.
+* **Padrón (`lib/padronSocios.ts`):** se guarda como `{dni: vencimiento}` más la hora de descarga. `verificarSocio` devuelve `VIGENTE`, `VENCIDA`, `NO_FIGURA` o `SIN_PADRON`. Compara el vencimiento con el día de Buenos Aires del momento de uso, no del de la descarga, con la misma regla que el servidor (el día del vencimiento todavía vale). Un socio sin vencimiento cargado es `VENCIDA`. Se avisa que puede estar desactualizado sin conexión o con más de 24 horas.
+* **Padrón en el servidor:** `GET /socios/padron` (`padron_de_socios()` en `socio_service.py`) trae a los socios activos con o sin vencimiento. Los dados de baja no van, así que en el dispositivo figuran como "No figura".
+* **Revisión al sincronizar:** el ingreso manual lleva `dnis_socios`, los DNI a los que se aplicó el descuento (incluidos los marcados "de todas formas"). `revisar_socios_de_ingreso()` los valida con `validar_socio()` al día del ingreso y guarda el detalle en `ingresos_fisicos.socio_no_valido`. Nunca rechaza el ingreso: el administrador lo ve como etiqueta en el historial.
+* **DNI del titular:** sin reserva solo se pide, y se guarda, si el titular es socio; el servidor acepta el DNI vacío (se guarda `NULL`). Con reserva sigue siendo obligatorio.
+* **Forma de pago (29.3):** `EFECTIVO` o `TRANSFERENCIA` en la columna `ingresos_fisicos.forma_pago`. Los ingresos anteriores, sin dato, cuentan como efectivo.
+* **Migraciones:** `f8b3d1a6c427` (forma de pago) y `b7c1e5a93d08` (`socio_no_valido`). Ver [guia_migraciones.md](./guia_migraciones.md).
+
 ## 6. Módulo de Pagos y Reconciliación Transaccional
 
 La integración oficial con Mercado Pago gestiona todo el ciclo financiero en `services/payment_service.py` y `api/payments.py`.
@@ -486,7 +501,10 @@ Permite al administrador saber cuántas personas hay dentro del camping y cuánt
 
 ### 9.3. Resumen de Cobros
 
-* **Efectivo:** Lo cobrado en los ingresos manuales, en el día del escaneo.
+* **Efectivo:** Lo cobrado en los ingresos manuales pagados en efectivo, en el día del escaneo. Los ingresos anteriores a la forma de pago (`forma_pago` nulo) cuentan como efectivo.
+
+
+* **Transferencia:** Lo cobrado en los ingresos manuales pagados por transferencia, en el mismo día.
 
 
 * **Mercado Pago:** Solo los pagos aprobados de la tabla `pagos`, en el día de la aprobación. Un reembolso total cambia el estado del pago y deja de contarse. En una devolución parcial el pago sigue aprobado, así que se le resta `monto_devuelto` (solo si `devolucion_estado` es `devuelto`: si quedó pendiente de revisión, la plata todavía no salió).
@@ -537,6 +555,9 @@ Permite al administrador saber cuántas personas hay dentro del camping y cuánt
 * **Tipo de cliente:** con reserva, la misma regla que Gestión de reservas (`es_reserva_de_socio()`); en los manuales, socio si el DNI es de un socio activo.
 
 
+* **Forma de pago y socios no válidos (Issue 29):** cada fila trae `forma_pago` (nula en los QR) y `socio_no_valido`, el texto que deja la revisión de socios al sincronizar un ingreso manual.
+
+
 
 ## 10. Socios y Membresías
 
@@ -551,6 +572,7 @@ Permite al administrador saber cuántas personas hay dentro del camping y cuánt
 | sí | vencida o sin fecha | no (`CUOTA_VENCIDA`) | sí, para ver su estado |
 | no | cualquiera | no (`NO_ES_SOCIO`) | no |
 
+* **Padrón del guardia y revisión de ingresos (Issue 29.5):** `padron_de_socios()` entrega el DNI y el vencimiento de los socios activos para la copia del celular, y `revisar_socios_de_ingreso()` revisa los socios de un ingreso manual a la fecha en que ocurrió. Las dos salen de la regla de abajo; ver [5.5](#55-registro-manual-en-la-pwa-issue-29).
 * **Una sola regla:** la vigencia se decide solo en `socio_service.py` (`membresia_vigente()` y `validar_socio()`), con la fecha de Buenos Aires. La usan la validación por DNI, `/auth/me`, el padrón y las reservas.
 * **El descuento de socio lo decide el backend:** al crear una reserva, cada persona marcada como socia se valida con esa regla. Si no vale, se responde 422 con el DNI y el motivo, en vez de cobrarla como visitante sin avisar.
 * **Editar no es lo mismo que renovar o dar de baja:** el `PUT` solo corrige datos personales. El vencimiento y la baja tienen sus propias operaciones, con sus reglas, para que nadie las saltee cambiando un campo.

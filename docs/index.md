@@ -7,7 +7,7 @@ Esta documentación está estructurada bajo el modelo *Docs as Code* para acompa
 ### 1. [Guía de Usuario](./user_guide.md)
 Manual operativo del software. Cubre:
 - El ciclo de vida de una reserva y la emisión del código QR.
-- Cómo los guardias deben operar la aplicación móvil (PWA) sin conexión a internet: barra de navegación, registro manual, historial del dispositivo y estado de sincronización.
+- Cómo los guardias deben operar la aplicación móvil (PWA) sin conexión a internet: barra de navegación, registro manual (con y sin reserva, forma de pago, descuentos por edad y por socio) con padrón de socios guardado en el celular, historial del dispositivo y estado de sincronización.
 - Navegación del cliente en el buscador (con la elección del tipo de reserva), pasarela de pagos (con el plazo de 10 minutos para pagar) y autogestión de perfil.
 - Cancelación desde Mis reservas y "Botón de arrepentimiento" sin cuenta.
 - Uso del panel de administración: alertas, monitor de ocupación, personas esperadas, gestión de reservas, historial de ingresos, egresos, resumen de cobros, configuración del camping y tipos de reserva.
@@ -22,6 +22,7 @@ Arquitectura y decisiones de diseño interno:
 - **Configuración y tipos de reserva:** cupo, buffer offline y máximo por reserva editables desde el panel; tipos que se cobran por persona o por unidad (cabaña), con control de unidades por noche.
 - **Socios y clonación:** baja lógica y regla única de vigencia; detección de QR clonados y resolución de alertas.
 - **Pagos:** registro de cada pago de Mercado Pago, firma de los avisos, control del importe y plazo de pago de 10 minutos con reembolso de los pagos tardíos.
+- **Registro manual de la PWA (Issue 29):** con y sin reserva, monto calculado en el dispositivo, forma de pago, descuentos por tramo de edad y por socio, padrón de socios guardado para verificar sin conexión y revisión de los socios al sincronizar.
 - **Cancelaciones:** reglas del camping, plazo de arrepentimiento (Ley 24.240 y Disposición 954/2025) y enlaces firmados por correo para cancelar sin cuenta.
 - Complementos: [Bootstrap de la PWA y lista negra](./pwa-bootstrap-y-blacklist.md) y [Manejo de zonas horarias](./zonas-horarias.md).
 
@@ -37,6 +38,7 @@ Definición estricta de contratos de datos y endpoints:
 - Modelos principales (Usuarios, Reservas, Configuraciones).
 - Motor de reglas, cálculo dinámico de tarifas y validaciones de cupos.
 - Endpoints de sincronización transaccional (`/bootstrap`, `/bulk-sync`) y webhooks financieros (Mercado Pago).
+- Endpoints de la PWA del guardia: `GET /api/v1/descuentos` y `GET /socios/padron`, y los campos del ingreso manual de `/bulk-sync` (forma de pago, DNI de socios).
 - Endpoints del panel: ocupación, personas esperadas, gestión de reservas, egresos, resumen de cobros, historial de ingresos, configuración del camping y tipos de reserva.
 - Inicio de sesión (`/auth/login`, `/auth/me`), token de sesión y permisos por rol.
 - Socios y membresías (padrón, renovación y baja) y alertas de clonación.

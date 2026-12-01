@@ -34,6 +34,8 @@ Si dos migraciones tienen el mismo `down_revision`, aparecen dos heads y `alembi
 | pagos (subissue 17.1) | `d2f7b4c8e913` | `e6cd5a417191` |
 | usuarios activos | `a6e2c9d14f83` | `d2f7b4c8e913` |
 | reservas_descuento_titular (subissue 31.2) | `e4a7c2d91f56` | `249835143d19` |
+| forma_pago_ingresos (subissue 29.3) | `f8b3d1a6c427` | `e4a7c2d91f56` |
+| socio_no_valido_ingresos (subissue 29.5) | `b7c1e5a93d08` | `f8b3d1a6c427` |
 Cada vez que se integra una migración nueva hay que sumarla a esta tabla.
 
 ## Crear una migración
