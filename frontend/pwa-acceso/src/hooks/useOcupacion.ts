@@ -10,7 +10,7 @@ import {
 /** Cada cuánto se vuelve a consultar la ocupación mientras la pantalla está abierta. */
 export const INTERVALO_ACTUALIZACION_MS = 30_000;
 
-export type EstadoOcupacion = 'cargando' | 'error' | 'vacio' | 'listo';
+export type EstadoOcupacion = 'cargando' | 'error' | 'vacio' | 'listo' | 'sin_conexion';
 
 export interface UseOcupacion {
   ocupacion: Ocupacion | null;
@@ -24,6 +24,9 @@ export function useOcupacion(): UseOcupacion {
   // null significa que todavía no se cargó nunca: solo ahí se muestra el "cargando"
   const [ocupacion, setOcupacion] = useState<Ocupacion | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Sin internet no hay ocupación real que mostrar: ni el último valor ni un 0 inventado
+  const [enLinea, setEnLinea] = useState<boolean>(() => navigator.onLine);
+  const [falloDeRed, setFalloDeRed] = useState(false);
   const peticion = useRef<AbortController | null>(null);
 
   const recargar = useCallback(async (): Promise<void> => {
@@ -36,8 +39,17 @@ export function useOcupacion(): UseOcupacion {
       if (control.signal.aborted) return;
       setOcupacion(datos);
       setError(null);
+      setFalloDeRed(false);
     } catch (e) {
       if (control.signal.aborted) return;
+      // fetch lanza TypeError cuando no puede llegar al servidor (sin internet o servidor caído)
+      if (e instanceof TypeError) {
+        setOcupacion(null);
+        setError(null);
+        setFalloDeRed(true);
+        return;
+      }
+      setFalloDeRed(false);
       // Una sesión vencida cierra la sesión desde el AuthContext
       if (e instanceof OcupacionApiError && e.status === 401) {
         window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
@@ -45,6 +57,24 @@ export function useOcupacion(): UseOcupacion {
       setError(mensajeDeError(e));
     }
   }, [token]);
+
+  useEffect(() => {
+    const alVolverLaRed = () => {
+      setEnLinea(true);
+      void recargar();
+    };
+    const alPerderLaRed = () => {
+      setEnLinea(false);
+      // Se descarta el valor para que, al volver la conexión, no aparezca uno viejo
+      setOcupacion(null);
+    };
+    window.addEventListener('online', alVolverLaRed);
+    window.addEventListener('offline', alPerderLaRed);
+    return () => {
+      window.removeEventListener('online', alVolverLaRed);
+      window.removeEventListener('offline', alPerderLaRed);
+    };
+  }, [recargar]);
 
   useEffect(() => {
     void recargar();
@@ -55,9 +85,12 @@ export function useOcupacion(): UseOcupacion {
     };
   }, [recargar]);
 
+  const sinConexion = !enLinea || falloDeRed;
+
   let estado: EstadoOcupacion;
-  if (ocupacion === null) estado = error ? 'error' : 'cargando';
+  if (sinConexion) estado = 'sin_conexion';
+  else if (ocupacion === null) estado = error ? 'error' : 'cargando';
   else estado = ocupacion.ocupacion_actual === 0 ? 'vacio' : 'listo';
 
-  return { ocupacion, estado, error, recargar };
+  return { ocupacion: sinConexion ? null : ocupacion, estado, error, recargar };
 }

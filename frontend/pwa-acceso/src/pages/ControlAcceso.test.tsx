@@ -375,3 +375,76 @@ describe('ControlAcceso — QR fuera de fecha, aun sin internet (Issue 28.1)', (
     expect(alerta.textContent).not.toContain(MENSAJE);
   });
 });
+
+describe('ControlAcceso — sin internet no muestra la ocupación (30.1)', () => {
+  const simularConexion = (enLinea: boolean) =>
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => enLinea });
+
+  beforeEach(async () => {
+    await db.configuracion.clear();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(async () => {
+    cleanup();
+    simularConexion(true);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    await db.configuracion.clear();
+  });
+
+  it('sin internet dice "Sin conexión" y no muestra el porcentaje ni los lugares', async () => {
+    await dbService.guardarCapacidadMaxima(50);
+    simularConexion(false);
+    vi.stubGlobal('fetch', sinRed());
+
+    renderizar(<ControlAcceso />);
+
+    expect(await screen.findByText('Sin conexión')).toBeTruthy();
+    expect(screen.queryByText('/ 50')).toBeNull();
+    expect(screen.queryByText(/%/)).toBeNull();
+    expect(screen.queryByText(/Ocupación registrada/)).toBeNull();
+  });
+
+  it('primer arranque sin internet y sin capacidad guardada: avisa y no muestra números', async () => {
+    simularConexion(false);
+    vi.stubGlobal('fetch', sinRed());
+
+    renderizar(<ControlAcceso />);
+
+    expect(await screen.findByText('Sin conexión')).toBeTruthy();
+    expect(await screen.findByText(/todavía no descargó la capacidad máxima/)).toBeTruthy();
+    expect(screen.queryByText(/NaN/)).toBeNull();
+    expect(screen.queryByText(/personas$/)).toBeNull();
+    // El guardia puede seguir escaneando
+    expect(botonEscanear().disabled).toBe(false);
+  });
+
+  it('sin internet y con el camping lleno, el botón sigue bloqueado', async () => {
+    await dbService.guardarCapacidadMaxima(2);
+    await dbService.guardarConfiguracion('ocupacion_actual', '2');
+    simularConexion(false);
+    vi.stubGlobal('fetch', sinRed());
+
+    renderizar(<ControlAcceso />);
+
+    expect(await screen.findByText('Sin conexión')).toBeTruthy();
+    // El bloqueo se calcula con lo guardado en el celular, que se lee un instante después
+    await waitFor(() => expect(botonEscanear().disabled).toBe(true));
+  });
+
+  it('al volver la conexión vuelve a mostrar la ocupación', async () => {
+    await dbService.guardarCapacidadMaxima(50);
+    simularConexion(false);
+    vi.stubGlobal('fetch', sinRed());
+
+    renderizar(<ControlAcceso />);
+    await screen.findByText('Sin conexión');
+
+    simularConexion(true);
+    window.dispatchEvent(new Event('online'));
+
+    expect(await screen.findByText('/ 50')).toBeTruthy();
+    expect(screen.queryByText('Sin conexión')).toBeNull();
+  });
+});
