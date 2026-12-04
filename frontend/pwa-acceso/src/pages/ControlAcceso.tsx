@@ -4,6 +4,7 @@ import { ScannerQR } from '../components/ScannerQR';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useCapacidad } from '../hooks/useCapacidad';
+import { useConexion } from '../hooks/useConexion';
 import { validarAccesoQR } from '../services/accessValidationService';
 import { dbService } from '../services/dbService';
 import type { IJwtPayload } from '../types/security';
@@ -21,6 +22,7 @@ interface ResultadoValidacion {
  */
 export default function ControlAcceso() {
   const { capacidadMaxima, estado: estadoCapacidad } = useCapacidad();
+  const { enLinea } = useConexion();
   const [ocupacion, setOcupacion] = useState<number>(0);
   const [escaneando, setEscaneando] = useState<boolean>(false);
   const [resultadoValidacion, setResultadoValidacion] = useState<ResultadoValidacion | null>(null);
@@ -139,7 +141,22 @@ export default function ControlAcceso() {
         </div>
       )}
 
-      {lugaresDisponibles !== null && capacidadMaxima !== null && porcentajeOcupacion !== null ? (
+      {!enLinea ? (
+        // Sin internet la cuenta de este celular no es la ocupación real: no se muestra ningún número
+        <div role="status" className="rounded-3xl border border-amber-300 bg-amber-50 px-5 py-4 text-amber-900">
+          <p className="text-sm font-medium">Ocupación</p>
+          <strong className="mt-1 block text-2xl">Sin conexión</strong>
+          <p className="mt-2 text-sm">
+            Sin internet no se puede mostrar la ocupación. Podés seguir registrando ingresos.
+          </p>
+          {estadoCapacidad === 'sin_dato' && (
+            <p className="mt-2 text-sm">
+              Este dispositivo todavía no descargó la capacidad máxima, así que no hay control de cupo.
+              Conectate a internet una vez para descargarla.
+            </p>
+          )}
+        </div>
+      ) : lugaresDisponibles !== null && capacidadMaxima !== null && porcentajeOcupacion !== null ? (
         <div className="flex items-center justify-between rounded-3xl border border-tierra-200/70 bg-white px-5 py-4 shadow-sm">
           <div>
             <p className="text-sm font-medium text-muted-foreground">Capacidad Disponible</p>

@@ -46,6 +46,16 @@ export function MonitorOcupacion({ ocupacion, estado, error, recargar }: Monitor
           </p>
         )}
 
+        {estado === 'sin_conexion' && (
+          <div role="status" className="space-y-1 rounded-md bg-amber-50 px-3 py-2 text-amber-900">
+            <p className="text-2xl font-bold">Sin conexión</p>
+            <p className="text-sm">
+              Sin internet no se puede mostrar la ocupación. Se vuelve a mostrar sola cuando
+              vuelva la conexión.
+            </p>
+          </div>
+        )}
+
         {estado === 'error' && (
           <div role="alert" className="space-y-2 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
             <p>{`No se pudo consultar la ocupación. ${error ?? ''}`}</p>
