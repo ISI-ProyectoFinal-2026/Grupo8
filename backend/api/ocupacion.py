@@ -7,11 +7,12 @@ from models.user import RoleEnum
 from schemas.ocupacion import OcupacionOut
 from services.ocupacion_service import obtener_ocupacion
 
-# Todo el router es solo para el administrador
+# El administrador la ve en el panel y el guardia (Seguridad) la usa para que su celular tome la
+# ocupación real después de sincronizar (30.2). Los clientes no pueden consultarla
 router = APIRouter(
     prefix="/api/v1/ocupacion",
     tags=["Ocupación"],
-    dependencies=[Depends(require_role(RoleEnum.ADMIN))],
+    dependencies=[Depends(require_role(RoleEnum.ADMIN, RoleEnum.SEGURIDAD))],
 )
 
 

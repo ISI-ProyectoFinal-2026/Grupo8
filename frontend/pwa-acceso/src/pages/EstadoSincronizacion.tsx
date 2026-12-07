@@ -39,8 +39,12 @@ function avisoDesdeEvento({
 }: DetalleSyncStatus): Aviso | null {
   const cantidad = detalles?.cantidad ?? 0;
   const ingresos = `${cantidad} ${cantidad === 1 ? 'ingreso' : 'ingresos'}`;
-  if (estado === 'completado')
+  if (estado === 'completado') {
+    // Con 0 ingresos no había nada para enviar: solo se actualizó la ocupación
+    if (cantidad === 0)
+      return { tipo: 'exito', texto: 'Listo: la ocupación está actualizada.' };
     return { tipo: 'exito', texto: `Listo: se enviaron ${ingresos}.` };
+  }
   if (estado === 'reintentando') {
     return {
       tipo: 'progreso',
@@ -121,7 +125,13 @@ export default function EstadoSincronizacion() {
       'Sin conexión. Los ingresos se van a enviar solos cuando vuelva Internet.';
   else if (pendientes === null)
     motivo = 'No se pudo leer la cola de este dispositivo.';
-  else if (pendientes === 0) motivo = 'No hay ingresos pendientes para enviar.';
+
+  // Sin pendientes el botón sigue disponible: vuelve a leer la ocupación real (30.2)
+  const nota =
+    motivo === null && pendientes === 0
+      ? 'No hay ingresos pendientes. Igual se vuelve a leer la ocupación real.'
+      : null;
+  const ayuda = motivo ?? nota;
 
   const deshabilitado = motivo !== null || ocupado || pendientes === undefined;
 
@@ -130,7 +140,7 @@ export default function EstadoSincronizacion() {
     setAviso(null);
     setEnviando(true);
     try {
-      await syncService.sincronizarIngresosPendientes();
+      await syncService.sincronizarAhora();
     } finally {
       setEnviando(false);
     }
@@ -233,7 +243,7 @@ export default function EstadoSincronizacion() {
           <Button
             onClick={sincronizar}
             aria-disabled={deshabilitado}
-            aria-describedby={motivo ? ID_MOTIVO : undefined}
+            aria-describedby={ayuda ? ID_MOTIVO : undefined}
             className="h-16 w-full text-lg font-semibold aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
           >
             {ocupado ? (
@@ -246,12 +256,12 @@ export default function EstadoSincronizacion() {
             )}
             {ocupado ? 'Sincronizando…' : 'Sincronizar ahora'}
           </Button>
-          {motivo && (
+          {ayuda && (
             <p
               id={ID_MOTIVO}
               className="text-center text-sm text-muted-foreground"
             >
-              {motivo}
+              {ayuda}
             </p>
           )}
         </div>

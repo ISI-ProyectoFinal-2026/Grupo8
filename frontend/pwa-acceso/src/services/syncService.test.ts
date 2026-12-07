@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { AUTH_EXPIRED_EVENT } from '@/context/AuthContext';
 import { db } from '../db/db';
 import { dbService, MAX_HISTORIAL } from './dbService';
+import { EVENTO_OCUPACION_ACTUALIZADA } from '../lib/eventosSync';
 import { CLAVE_ULTIMA_SINCRONIZACION, MENSAJE_SESION, syncService } from './syncService';
 
 /**
@@ -158,8 +159,13 @@ describe('Offline/Online integration — pérdida y recuperación de conexión (
 
     // 6-7. Esperamos a que el envío real se complete (el listener no es
     // awaited por dispatchEvent, así que se polea con vi.waitFor).
+    // Después del envío la app también pide la ocupación real (30.2): se cuentan solo los envíos
+    const envios = () =>
+      (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.filter(([url]) =>
+        String(url).endsWith('/api/v1/ingresos/bulk-sync')
+      ).length;
     await vi.waitFor(() => {
-      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+      expect(envios()).toBe(1);
     }, { timeout: 2000 });
 
     const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
@@ -547,5 +553,195 @@ describe('Offline/Online integration — pérdida y recuperación de conexión (
     const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
     const { ingresos } = JSON.parse(fetchMock.mock.calls[0][1].body as string);
     expect(ingresos[0]).toMatchObject({ tipo_ingreso: 'QR', cantidad_personas: 1 });
+  });
+});
+
+describe('Ocupación real después de sincronizar (30.2)', () => {
+  const ocupacionDelServidor = (ocupacion_actual: number) => ({
+    ok: true,
+    json: async () => ({ ocupacion_actual, capacidad_maxima: 100, buffer_offline: 5 }),
+  });
+
+  /** fetch que responde bulk-sync confirmando todo lo recibido y /ocupacion con el valor dado. */
+  function servidorQueConfirma(ocupacion: number, rechazar: string[] = []) {
+    const fetchMock = vi.fn().mockImplementation(async (url: string, opciones: RequestInit) => {
+      if (String(url).endsWith('/api/v1/ocupacion')) return ocupacionDelServidor(ocupacion);
+      const { ingresos } = JSON.parse(opciones.body as string) as { ingresos: Array<{ jti: string; dni?: string }> };
+      const aceptados = ingresos.filter((i) => !rechazar.includes(i.dni ?? ''));
+      return {
+        ok: true,
+        json: async () => ({
+          sincronizados_jti: aceptados.map((i) => i.jti),
+          errores: ingresos
+            .filter((i) => rechazar.includes(i.dni ?? ''))
+            .map((i, indice) => ({ indice, jti: i.jti, motivo: 'rechazado' })),
+        }),
+      };
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    return fetchMock;
+  }
+
+  beforeEach(async () => {
+    await db.ingresos_pendientes.clear();
+    await db.configuracion.clear();
+    syncService.isSyncing = false;
+    await dbService.guardarSesion(TOKEN_GUARDIA, 'SEGURIDAD');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await db.ingresos_pendientes.clear();
+    await db.configuracion.clear();
+    syncService.isSyncing = false;
+  });
+
+  it('al sincronizar, el contador local se reemplaza por la ocupación real del servidor', async () => {
+    // El contador del celular venía en 2 (sus propios escaneos); el servidor cuenta 40 en total
+    await dbService.registrarIngresoManual('11111111', 'Ana', 1, 'Espontaneo');
+    expect(await dbService.obtenerOcupacion()).toBe(2);
+    const fetchMock = servidorQueConfirma(40);
+
+    await syncService.sincronizarIngresosPendientes();
+
+    expect(await dbService.obtenerOcupacion()).toBe(40);
+    // Primero se envía el lote y recién después se pide la ocupación, ya con lo enviado contado
+    expect(fetchMock.mock.calls.map(([url]) => String(url).split('/api/v1/')[1])).toEqual([
+      'ingresos/bulk-sync',
+      'ocupacion',
+    ]);
+    expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe(`Bearer ${TOKEN_GUARDIA}`);
+  });
+
+  it('lo que el servidor rechazó sigue en la cola y se suma a la ocupación real', async () => {
+    await dbService.registrarIngresoManual('11111111', 'Ana', 1, 'Espontaneo'); // 2 personas
+    await dbService.registrarIngresoManual('22222222', 'Beto', 2, 'Espontaneo'); // 3 personas
+    servidorQueConfirma(10, ['22222222']);
+
+    await syncService.sincronizarIngresosPendientes();
+
+    expect(await dbService.contarIngresosPendientes()).toBe(1);
+    expect(await dbService.obtenerOcupacion()).toBe(10 + 3);
+  });
+
+  it('con la cola vacía igual lee la ocupación real y guarda la hora de la sincronización', async () => {
+    await dbService.guardarConfiguracion('ocupacion_actual', '7');
+    const fetchMock = servidorQueConfirma(25);
+
+    await syncService.sincronizarIngresosPendientes();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await dbService.obtenerOcupacion()).toBe(25);
+    expect(await syncService.obtenerUltimaSincronizacion()).toBeInstanceOf(Date);
+  });
+
+  it('avisa a la pantalla del escáner para que vuelva a leer el contador', async () => {
+    servidorQueConfirma(25);
+    const aviso = vi.fn();
+    window.addEventListener(EVENTO_OCUPACION_ACTUALIZADA, aviso);
+
+    await syncService.sincronizarIngresosPendientes();
+
+    window.removeEventListener(EVENTO_OCUPACION_ACTUALIZADA, aviso);
+    expect(aviso).toHaveBeenCalledTimes(1);
+  });
+
+  it('si no se puede leer la ocupación, el envío igual cuenta como hecho y el contador queda igual', async () => {
+    await dbService.registrarIngresoManual('11111111', 'Ana', 1, 'Espontaneo');
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string, opciones: RequestInit) => {
+      if (String(url).endsWith('/api/v1/ocupacion')) throw new TypeError('Failed to fetch');
+      const { ingresos } = JSON.parse(opciones.body as string) as { ingresos: Array<{ jti: string }> };
+      return { ok: true, json: async () => ({ sincronizados_jti: ingresos.map((i) => i.jti), errores: [] }) };
+    }) as unknown as typeof fetch;
+
+    await syncService.sincronizarIngresosPendientes();
+
+    expect(await dbService.contarIngresosPendientes()).toBe(0);
+    expect(await dbService.obtenerOcupacion()).toBe(2);
+    // No se reintentó el envío por el fallo de la ocupación
+    expect(
+      (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.filter(([url]) =>
+        String(url).endsWith('/bulk-sync')
+      )
+    ).toHaveLength(1);
+  });
+
+  it('una respuesta inválida no pisa el contador', async () => {
+    await dbService.guardarConfiguracion('ocupacion_actual', '7');
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ ocupacion_actual: 'mucha' }),
+    }) as unknown as typeof fetch;
+
+    await expect(syncService.actualizarOcupacion()).resolves.toBe(false);
+
+    expect(await dbService.obtenerOcupacion()).toBe(7);
+  });
+
+  it('sin sesión del guardia no consulta nada', async () => {
+    await dbService.eliminarSesion();
+    const fetchMock = vi.fn();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await expect(syncService.actualizarOcupacion()).resolves.toBe(false);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('si el servidor dice que la sesión venció, se cierra la sesión', async () => {
+    const sesionVencida = vi.fn();
+    window.addEventListener(AUTH_EXPIRED_EVENT, sesionVencida);
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 401,
+      json: async () => ({ detail: 'Token vencido' }),
+    }) as unknown as typeof fetch;
+
+    await expect(syncService.actualizarOcupacion()).resolves.toBe(false);
+
+    window.removeEventListener(AUTH_EXPIRED_EVENT, sesionVencida);
+    expect(sesionVencida).toHaveBeenCalledTimes(1);
+  });
+
+  it('sincronizarAhora con la cola vacía lee la ocupación y avisa "completado" con 0 enviados', async () => {
+    servidorQueConfirma(12);
+    const estados: Array<{ estado: string; detalles?: { cantidad?: number } }> = [];
+    const escuchar = (e: Event) => estados.push((e as CustomEvent).detail);
+    window.addEventListener('sync-status', escuchar);
+
+    await syncService.sincronizarAhora();
+
+    window.removeEventListener('sync-status', escuchar);
+    expect(await dbService.obtenerOcupacion()).toBe(12);
+    expect(estados).toEqual([{ estado: 'completado', detalles: { cantidad: 0 } }]);
+  });
+
+  it('sincronizarAhora con la cola vacía y sin red avisa el error', async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockRejectedValue(new TypeError('Failed to fetch')) as unknown as typeof fetch;
+    const estados: Array<{ estado: string; detalles?: { mensaje?: string } }> = [];
+    const escuchar = (e: Event) => estados.push((e as CustomEvent).detail);
+    window.addEventListener('sync-status', escuchar);
+
+    await syncService.sincronizarAhora();
+
+    window.removeEventListener('sync-status', escuchar);
+    expect(estados).toHaveLength(1);
+    expect(estados[0].estado).toBe('error');
+    expect(estados[0].detalles?.mensaje).toContain('No se pudo actualizar la ocupación');
+    expect(syncService.isSyncing).toBe(false);
+  });
+
+  it('sincronizarAhora con pendientes los envía y toma la ocupación real', async () => {
+    await dbService.registrarIngresoManual('11111111', 'Ana', 0, 'Espontaneo');
+    servidorQueConfirma(30);
+
+    await syncService.sincronizarAhora();
+
+    expect(await dbService.contarIngresosPendientes()).toBe(0);
+    expect(await dbService.obtenerOcupacion()).toBe(30);
   });
 });

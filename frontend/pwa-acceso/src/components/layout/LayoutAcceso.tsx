@@ -37,6 +37,9 @@ export function LayoutAcceso() {
   // aunque el guardia esté en Historial o en Registro manual cuando vuelve la red
   useEffect(() => {
     syncService.iniciarBackgroundSync();
+    // Al abrir la app con red se envía lo pendiente y el celular toma la ocupación real (30.2),
+    // sin esperar a la próxima sincronización de fondo. Si se abre sin red, no hace nada
+    if (navigator.onLine) void syncService.sincronizarIngresosPendientes();
   }, []);
 
   // Los tipos de reserva, sus precios, los descuentos activos y el padrón de socios se guardan en el

@@ -145,12 +145,69 @@ describe('Estado de sincronización (26.3)', () => {
     expect(screen.getByText(/Sin conexión\./)).toBeTruthy();
   });
 
-  it('sin pendientes no hay nada que enviar y lo explica', async () => {
+  it('sin pendientes el botón sigue habilitado y explica que igual lee la ocupación real (30.2)', async () => {
     mostrar();
     expect(
-      await screen.findByText('No hay ingresos pendientes para enviar.')
+      await screen.findByText(
+        'No hay ingresos pendientes. Igual se vuelve a leer la ocupación real.'
+      )
     ).toBeTruthy();
-    expect(boton().getAttribute('aria-disabled')).toBe('true');
+    expect(boton().getAttribute('aria-disabled')).toBe('false');
+  });
+
+  it('sin pendientes, "Sincronizar ahora" lee la ocupación real y actualiza la última sincronización (30.2)', async () => {
+    await dbService.guardarConfiguracion('ocupacion_actual', '3');
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ocupacion_actual: 42,
+        capacidad_maxima: 100,
+        buffer_offline: 5,
+      }),
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    mostrar();
+    await waitFor(() =>
+      expect(boton().getAttribute('aria-disabled')).toBe('false')
+    );
+    expect(
+      await screen.findByText('Todavía no hubo una en este dispositivo')
+    ).toBeTruthy();
+
+    fireEvent.click(boton());
+
+    expect(
+      await screen.findByText('Listo: la ocupación está actualizada.')
+    ).toBeTruthy();
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/api\/v1\/ocupacion$/);
+    expect(await dbService.obtenerOcupacion()).toBe(42);
+    // La hora de la última sincronización aparece sin recargar la pantalla
+    const hora = await screen.findByText((_, el) => el?.tagName === 'TIME');
+    expect(hora.getAttribute('datetime')).toBe(
+      await dbService.obtenerConfiguracion(CLAVE_ULTIMA_SINCRONIZACION)
+    );
+  });
+
+  it('sin pendientes, si no se puede leer la ocupación lo avisa y no cambia la última sincronización (30.2)', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    globalThis.fetch = vi
+      .fn()
+      .mockRejectedValue(new TypeError('Failed to fetch')) as unknown as typeof fetch;
+    mostrar();
+    await waitFor(() =>
+      expect(boton().getAttribute('aria-disabled')).toBe('false')
+    );
+
+    fireEvent.click(boton());
+
+    expect(
+      await screen.findByText(
+        'No se pudo actualizar la ocupación. Probá de nuevo con Internet.'
+      )
+    ).toBeTruthy();
+    expect(
+      await dbService.obtenerConfiguracion(CLAVE_ULTIMA_SINCRONIZACION)
+    ).toBeUndefined();
   });
 
   it('"Sincronizar ahora" llama al servicio, muestra el progreso y actualiza la pantalla al terminar', async () => {
@@ -171,7 +228,7 @@ describe('Estado de sincronización (26.3)', () => {
           }),
         };
       }) as unknown as typeof fetch;
-    const sincronizar = vi.spyOn(syncService, 'sincronizarIngresosPendientes');
+    const sincronizar = vi.spyOn(syncService, 'sincronizarAhora');
     mostrar();
     await waitFor(() =>
       expect(boton().getAttribute('aria-disabled')).toBe('false')

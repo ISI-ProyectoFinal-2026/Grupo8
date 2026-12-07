@@ -233,6 +233,7 @@ Todos son solo para `ADMIN`: sin token devuelven 401 y con otro rol, 403. Las ho
 ### `GET /api/v1/ocupacion`
 
 * **Descripción:** Personas dentro del camping, capacidad máxima y buffer offline. Lo consume el monitor del inicio del panel.
+* **Permisos:** `ADMIN` y `SEGURIDAD` (Issue 30.2). La PWA del guardia la pide después de sincronizar para reemplazar su contador local por la ocupación real. Con rol `CLIENTE` devuelve 403.
 * **Cálculo:** Personas de todos los ingresos aceptados menos personas egresadas. Cuenta todos los movimientos y no solo los del día, porque hay estadías de varias noches. Nunca es negativa.
 * **Qué no suma:** Los QR clonados, que quedan en `conflictos_sincronizacion` y nunca llegan a `ingresos_fisicos`.
 * **Capacidad y buffer:** Salen de la configuración del camping (`GET/PUT /api/v1/admin/configuracion`). `buffer_offline` se informa en personas: el porcentaje de la capacidad redondeado hacia arriba.

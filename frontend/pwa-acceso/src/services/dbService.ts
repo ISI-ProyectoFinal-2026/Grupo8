@@ -99,6 +99,27 @@ export const dbService = {
     return ocupacion ? parseInt(ocupacion.valor, 10) : 0;
   },
 
+  /**
+   * Reemplaza el contador local por la ocupación real del servidor (30.2) y devuelve el valor guardado.
+   * Se le suman las personas de la cola, porque el servidor todavía no las cuenta. Va en una
+   * transacción junto con la cola: un escaneo que se guarde justo en ese momento no se pierde.
+   */
+  async reemplazarOcupacionConServidor(ocupacionServidor: number): Promise<number> {
+    return await db.transaction('rw', db.ingresos_pendientes, db.configuracion, async () => {
+      const pendientes = await db.ingresos_pendientes
+        .filter((ingreso) => ingreso.sincronizado === false)
+        .toArray();
+      // Mismo criterio con el que se arma el lote: si no trae cantidad, es una persona
+      const personasEnCola = pendientes.reduce(
+        (total, ingreso) => total + Number(ingreso.qr_payload?.cantidad_personas ?? 1),
+        0
+      );
+      const ocupacion = ocupacionServidor + personasEnCola;
+      await db.configuracion.put({ clave: 'ocupacion_actual', valor: ocupacion.toString() });
+      return ocupacion;
+    });
+  },
+
   async obtenerCapacidadMaxima(): Promise<number | null> {
     const config = await db.configuracion.get('capacidad_maxima');
     if (!config) return null;
