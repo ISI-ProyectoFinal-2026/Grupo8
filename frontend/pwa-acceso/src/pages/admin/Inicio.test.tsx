@@ -138,11 +138,11 @@ describe('Monitor de ocupación en el inicio del panel', () => {
     expect(screen.getByText('50 %')).toBeTruthy();
   });
 
-  it('si falla una actualización, sigue mostrando los últimos datos', async () => {
+  it('si el servidor falla en una actualización, sigue mostrando los últimos datos', async () => {
     vi.useFakeTimers();
     vi.mocked(obtenerOcupacion)
       .mockResolvedValueOnce(ocupacion(10))
-      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      .mockRejectedValueOnce(new OcupacionApiError(500, 'Error interno'));
 
     render(<Inicio />);
     await act(async () => {
@@ -150,6 +150,115 @@ describe('Monitor de ocupación en el inicio del panel', () => {
     });
 
     expect(screen.getByText('20 %')).toBeTruthy();
-    expect(screen.getByText(/No se pudo actualizar la ocupación: No se pudo conectar con el servidor/)).toBeTruthy();
+    expect(screen.getByText(/No se pudo actualizar la ocupación: Error interno/)).toBeTruthy();
+  });
+});
+
+describe('Monitor de ocupación sin internet (30.1)', () => {
+  const simularConexion = (enLinea: boolean) =>
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => enLinea });
+  const textoDeOcupacion = () => screen.queryByText(/\d+ %/);
+
+  beforeEach(() => {
+    vi.mocked(obtenerOcupacion).mockReset();
+    simularConexion(true);
+  });
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    simularConexion(true);
+  });
+
+  it('primer arranque sin internet: dice "Sin conexión" y no muestra ningún número', async () => {
+    simularConexion(false);
+    vi.mocked(obtenerOcupacion).mockRejectedValue(new TypeError('Failed to fetch'));
+
+    render(<Inicio />);
+
+    expect(await screen.findByText('Sin conexión')).toBeTruthy();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(textoDeOcupacion()).toBeNull();
+    expect(screen.queryByText(/personas$/)).toBeNull();
+    expect(screen.queryByText('Cargando ocupación…')).toBeNull();
+  });
+
+  it('si se corta la red con datos ya cargados, los oculta y muestra "Sin conexión"', async () => {
+    vi.useFakeTimers();
+    vi.mocked(obtenerOcupacion)
+      .mockResolvedValueOnce(ocupacion(10))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+    render(<Inicio />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText('20 %')).toBeTruthy();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(INTERVALO_ACTUALIZACION_MS);
+    });
+
+    expect(screen.getByText('Sin conexión')).toBeTruthy();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(textoDeOcupacion()).toBeNull();
+  });
+
+  it('al avisar el navegador que no hay red, oculta el valor sin esperar a la próxima consulta', async () => {
+    vi.mocked(obtenerOcupacion).mockResolvedValue(ocupacion(10));
+
+    render(<Inicio />);
+    expect(await screen.findByText('20 %')).toBeTruthy();
+
+    simularConexion(false);
+    act(() => {
+      window.dispatchEvent(new Event('offline'));
+    });
+
+    expect(screen.getByText('Sin conexión')).toBeTruthy();
+    expect(textoDeOcupacion()).toBeNull();
+  });
+
+  it('al volver la conexión muestra el valor actualizado, no el anterior', async () => {
+    vi.mocked(obtenerOcupacion)
+      .mockResolvedValueOnce(ocupacion(10))
+      .mockResolvedValueOnce(ocupacion(30));
+
+    render(<Inicio />);
+    expect(await screen.findByText('20 %')).toBeTruthy();
+
+    simularConexion(false);
+    act(() => {
+      window.dispatchEvent(new Event('offline'));
+    });
+    expect(screen.getByText('Sin conexión')).toBeTruthy();
+
+    simularConexion(true);
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+
+    expect(await screen.findByText('60 %')).toBeTruthy();
+    expect(screen.queryByText('Sin conexión')).toBeNull();
+    expect(screen.queryByText('20 %')).toBeNull();
+  });
+
+  it('si el navegador dice que hay red pero el servidor no responde, también dice "Sin conexión" y se recupera solo', async () => {
+    vi.useFakeTimers();
+    vi.mocked(obtenerOcupacion)
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(ocupacion(10));
+
+    render(<Inicio />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText('Sin conexión')).toBeTruthy();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(INTERVALO_ACTUALIZACION_MS);
+    });
+
+    expect(screen.queryByText('Sin conexión')).toBeNull();
+    expect(screen.getByText('20 %')).toBeTruthy();
   });
 });
