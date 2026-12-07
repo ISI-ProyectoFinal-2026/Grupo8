@@ -331,6 +331,139 @@ def test_admin_lista_solo_las_reservas_en_alerta(tokens, crear_reserva):
     assert alertas[en_alerta]["fecha_alerta_clonacion"] is not None
 
 
+# ---------- Horario y dispositivo de cada intento (30.3) ----------
+
+def _item_escaneado(reserva_id: str, jti: str, dispositivo: str, hace_minutos: int) -> Dict[str, object]:
+    """Un QR escaneado hace `hace_minutos` en una PWA sin internet y sincronizado recién ahora."""
+    item = _item_qr(reserva_id, jti, dispositivo)
+    item["fecha_escaneo"] = (datetime.now(timezone.utc) - timedelta(minutes=hace_minutos)).isoformat()
+    return item
+
+
+def _alerta_de(tokens: Dict[str, str], reserva_id: str) -> Dict[str, object]:
+    response = client.get(URL_ALERTAS, headers=_headers(tokens["ADMIN"]))
+    assert response.status_code == 200, response.text
+    return {a["reserva_id"]: a for a in response.json()}[reserva_id]
+
+
+def test_la_alerta_trae_el_ingreso_aceptado_y_el_clon_con_su_hora_real_y_su_dispositivo(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    jti = str(uuid.uuid4())
+    aceptado = _item_escaneado(reserva_id, jti, "dispositivo-A", hace_minutos=50)
+    clon = _item_escaneado(reserva_id, jti, "dispositivo-B", hace_minutos=20)
+    _sincronizar(tokens, [aceptado])
+    _sincronizar(tokens, [clon])
+
+    intentos = _alerta_de(tokens, reserva_id)["intentos"]
+
+    assert [(i["tipo"], i["dispositivo_id"]) for i in intentos] == [
+        ("aceptado", "dispositivo-A"),
+        ("rechazado", "dispositivo-B"),
+    ]
+    # La hora es la del escaneo (hace 50 y 20 minutos), no la de sincronización (ahora)
+    horas = [datetime.fromisoformat(i["fecha_escaneo"]) for i in intentos]
+    assert horas == [datetime.fromisoformat(str(aceptado["fecha_escaneo"])), datetime.fromisoformat(str(clon["fecha_escaneo"]))]
+    assert all(h.utcoffset() is not None for h in horas)
+    assert datetime.now(timezone.utc) - horas[1] >= timedelta(minutes=20)
+
+
+def test_los_intentos_se_ordenan_por_hora_de_escaneo_y_no_por_orden_de_llegada(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    jti = str(uuid.uuid4())
+    # Llegan al servidor en este orden: A (aceptado), C y B. Pero B se escaneó antes que A
+    _sincronizar(tokens, [_item_escaneado(reserva_id, jti, "dispositivo-A", hace_minutos=30)])
+    _sincronizar(tokens, [_item_escaneado(reserva_id, jti, "dispositivo-C", hace_minutos=10)])
+    _sincronizar(tokens, [_item_escaneado(reserva_id, jti, "dispositivo-B", hace_minutos=35)])
+
+    intentos = _alerta_de(tokens, reserva_id)["intentos"]
+
+    assert [(i["dispositivo_id"], i["tipo"]) for i in intentos] == [
+        ("dispositivo-B", "rechazado"),
+        ("dispositivo-A", "aceptado"),
+        ("dispositivo-C", "rechazado"),
+    ]
+
+
+def test_cada_clon_conserva_su_propia_hora_aunque_lleguen_en_el_mismo_lote(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    jti = str(uuid.uuid4())
+    _sincronizar(tokens, [_item_escaneado(reserva_id, jti, "dispositivo-A", hace_minutos=40)])
+    _sincronizar(tokens, [
+        _item_escaneado(reserva_id, jti, "dispositivo-B", hace_minutos=25),
+        _item_escaneado(reserva_id, jti, "dispositivo-C", hace_minutos=5),
+    ])
+
+    intentos = _alerta_de(tokens, reserva_id)["intentos"]
+
+    assert [i["dispositivo_id"] for i in intentos] == ["dispositivo-A", "dispositivo-B", "dispositivo-C"]
+    horas = [datetime.fromisoformat(i["fecha_escaneo"]) for i in intentos]
+    assert horas == sorted(horas) and len(set(horas)) == 3
+
+
+def test_con_la_misma_hora_el_aceptado_va_antes_que_el_rechazado(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    jti = str(uuid.uuid4())
+    escaneo = (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat()
+    aceptado = _item_qr(reserva_id, jti, "dispositivo-A")
+    clon = _item_qr(reserva_id, jti, "dispositivo-B")
+    aceptado["fecha_escaneo"] = clon["fecha_escaneo"] = escaneo
+    _sincronizar(tokens, [aceptado])
+    _sincronizar(tokens, [clon])
+
+    intentos = _alerta_de(tokens, reserva_id)["intentos"]
+
+    assert [i["tipo"] for i in intentos] == ["aceptado", "rechazado"]
+
+
+def test_un_intento_sin_dispositivo_conocido_no_rompe_el_listado(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    jti = str(uuid.uuid4())
+    _sincronizar(tokens, [_item_escaneado(reserva_id, jti, "dispositivo-A", hace_minutos=30)])
+    _sincronizar(tokens, [_item_escaneado(reserva_id, jti, "dispositivo-B", hace_minutos=10)])
+    db = SessionLocal()
+    try:
+        # Un ingreso anterior a que se guardara el dispositivo
+        db.query(IngresoFisico).filter(IngresoFisico.jti == jti).update({"dispositivo_id": None})
+        db.commit()
+    finally:
+        db.close()
+
+    intentos = _alerta_de(tokens, reserva_id)["intentos"]
+
+    assert intentos[0] == {**intentos[0], "tipo": "aceptado", "dispositivo_id": None}
+    assert intentos[1]["dispositivo_id"] == "dispositivo-B"
+
+
+def test_cada_incidente_trae_solo_los_intentos_de_su_reserva(tokens, crear_reserva):
+    una = crear_reserva(titular="Titular Uno")
+    otra = crear_reserva(titular="Titular Dos")
+    jti_una, jti_otra = str(uuid.uuid4()), str(uuid.uuid4())
+    for reserva_id, jti in ((una, jti_una), (otra, jti_otra)):
+        _sincronizar(tokens, [_item_escaneado(reserva_id, jti, "dispositivo-A", hace_minutos=30)])
+    _sincronizar(tokens, [_item_escaneado(una, jti_una, "dispositivo-B", hace_minutos=20)])
+    _sincronizar(tokens, [_item_escaneado(otra, jti_otra, "dispositivo-C", hace_minutos=10)])
+    _sincronizar(tokens, [_item_escaneado(otra, jti_otra, "dispositivo-D", hace_minutos=5)])
+
+    response = client.get(URL_ALERTAS, headers=_headers(tokens["ADMIN"]))
+    alertas = {a["reserva_id"]: a for a in response.json()}
+
+    assert [i["dispositivo_id"] for i in alertas[una]["intentos"]] == ["dispositivo-A", "dispositivo-B"]
+    assert [i["dispositivo_id"] for i in alertas[otra]["intentos"]] == ["dispositivo-A", "dispositivo-C", "dispositivo-D"]
+
+
+def test_los_intentos_de_un_incidente_resuelto_se_conservan_si_la_reserva_vuelve_a_entrar_en_alerta(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    jti = str(uuid.uuid4())
+    _sincronizar(tokens, [_item_escaneado(reserva_id, jti, "dispositivo-A", hace_minutos=60)])
+    _sincronizar(tokens, [_item_escaneado(reserva_id, jti, "dispositivo-B", hace_minutos=50)])
+    assert _resolver(reserva_id, tokens["ADMIN"]).status_code == 200
+    _sincronizar(tokens, [_item_escaneado(reserva_id, jti, "dispositivo-C", hace_minutos=5)])
+
+    intentos = _alerta_de(tokens, reserva_id)["intentos"]
+
+    assert [i["dispositivo_id"] for i in intentos] == ["dispositivo-A", "dispositivo-B", "dispositivo-C"]
+
+
 # ---------- Protección de estado ----------
 
 def test_una_reserva_en_alerta_no_cambia_con_el_pago():

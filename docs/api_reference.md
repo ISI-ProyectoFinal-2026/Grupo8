@@ -439,7 +439,14 @@ Códigos: **404** si no existe o no es socio; **409** si choca con el estado act
 
 Las dos rutas exigen rol `ADMIN`.
 
-* **`GET /api/v1/admin/alertas`:** reservas en `ALERTA_CLONACION`, con `reserva_id`, `titular`, `fecha_ingreso` y `fecha_alerta_clonacion`.
+* **`GET /api/v1/admin/alertas`:** reservas en `ALERTA_CLONACION`, con `reserva_id`, `titular`, `fecha_ingreso`, `fecha_alerta_clonacion` (cuándo se detectó, es la hora de sincronización) e `intentos` (Issue 30.3). Cada intento trae `tipo` (`aceptado` o `rechazado`), `fecha_escaneo` (la hora real del escaneo en la PWA, no la de sincronización) y `dispositivo_id` (`null` en ingresos anteriores a que se guardara el dispositivo). Van ordenados por `fecha_escaneo`, del más antiguo al más nuevo; el aceptado es el primero en llegar al servidor y puede no ser el primero en escanearse. Incluyen todos los intentos guardados de la reserva, también los de incidentes ya resueltos.
+```json
+{ "reserva_id": "…", "titular": "Ana Pérez", "fecha_ingreso": "2026-12-07", "fecha_alerta_clonacion": "2026-12-07T18:30:00+00:00",
+  "intentos": [
+    { "tipo": "aceptado",  "fecha_escaneo": "2026-12-07T14:02:10+00:00", "dispositivo_id": "a1b2c3d4-…" },
+    { "tipo": "rechazado", "fecha_escaneo": "2026-12-07T14:20:45+00:00", "dispositivo_id": "9f8e7d6c-…" }
+  ] }
+```
 * **`POST /api/v1/admin/alertas/{reserva_id}/resolver`:** body opcional `{"nota": "..."}` (hasta 500 caracteres). Devuelve la reserva al estado que tenía antes de la alerta, ajustado al pago actual: si estaba pendiente y el pago entró mientras tanto, queda `CONFIRMADA`. Guarda en `resoluciones_alerta` quién resolvió, cuándo y la nota. Responde 404 si la reserva no existe y 409 si ya no está en alerta (por ejemplo, porque otro administrador la resolvió antes).
 
 ## 10. Cancelación y Botón de Arrepentimiento

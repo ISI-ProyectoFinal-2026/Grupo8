@@ -12,6 +12,7 @@ from models.reserva import EstadoReservaEnum, Reserva
 from models.resolucion_alerta import ResolucionAlerta
 from models.user import RoleEnum, User
 from schemas.alerta_clonacion import AlertaClonacionOut, ResolucionAlertaOut, ResolverAlertaIn
+from services.alerta_clonacion_service import intentos_por_reserva
 
 logger = logging.getLogger(__name__)
 
@@ -31,12 +32,15 @@ def listar_alertas_clonacion(db: Session = Depends(get_db)) -> List[AlertaClonac
         .order_by(Reserva.fecha_alerta_clonacion.desc().nulls_last())
         .all()
     )
+    # Una sola consulta para todas las reservas: cada incidente trae sus escaneos con hora y dispositivo
+    intentos = intentos_por_reserva(db, [r.id for r in reservas])
     return [
         AlertaClonacionOut(
             reserva_id=r.id,
             titular=r.titular,
             fecha_ingreso=r.fecha_ingreso,
             fecha_alerta_clonacion=r.fecha_alerta_clonacion,
+            intentos=intentos.get(r.id, []),
         )
         for r in reservas
     ]

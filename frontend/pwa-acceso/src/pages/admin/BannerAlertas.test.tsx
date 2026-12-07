@@ -17,6 +17,7 @@ const alerta = (reservaId: string, titular: string): AlertaClonacion => ({
   titular,
   fecha_ingreso: '2026-10-29',
   fecha_alerta_clonacion: '2026-10-29T18:30:00+00:00',
+  intentos: [],
 });
 
 const renderizar = () =>
