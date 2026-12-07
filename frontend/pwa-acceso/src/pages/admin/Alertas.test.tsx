@@ -9,6 +9,7 @@ import {
   listarAlertas,
   resolverAlerta,
   type AlertaClonacion,
+  type IntentoIngreso,
 } from '@/services/alertasService';
 
 // Se reemplazan solo las llamadas a la red; la clase de error y mensajeDeError son los reales
@@ -32,6 +33,22 @@ const LUIS: AlertaClonacion = {
   fecha_alerta_clonacion: '2026-10-29T19:00:00+00:00',
   intentos: [],
 };
+
+let contadorIntentos = 0;
+const intento = (
+  tipo: IntentoIngreso['tipo'],
+  fecha_escaneo: string | null,
+  dispositivo_id: string | null,
+  extra: Partial<IntentoIngreso> = {}
+): IntentoIngreso => ({
+  id: `intento-${++contadorIntentos}`,
+  tipo,
+  fecha_escaneo,
+  dispositivo_id,
+  personas: 1,
+  admitido: tipo === 'aceptado' ? true : null,
+  ...extra,
+});
 
 const TEXTO_ANA = /Intento de múltiple ingreso detectado para el titular Ana Pérez/;
 const TEXTO_LUIS = /Intento de múltiple ingreso detectado para el titular Luis Gómez/;
@@ -99,25 +116,28 @@ describe('Panel de alertas de clonación', () => {
       resuelto_por_id: 'admin-1',
       resuelto_por_nombre: 'Admin',
       fecha_resolucion: '2026-10-29T20:00:00+00:00',
+      decision: 'ninguno',
+      intento_admitido_id: null,
+      personas_admitidas: 0,
     });
 
     renderizar();
     await screen.findByText(TEXTO_ANA);
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Resolver incidente' })[0]);
+    fireEvent.click(screen.getByLabelText('No admitir a ninguno'));
     fireEvent.change(screen.getByLabelText('Nota (opcional)'), {
       target: { value: 'Se verificó en la puerta' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar resolución' }));
 
     await waitFor(() => expect(screen.queryByText(TEXTO_ANA)).toBeNull());
-    expect(resolverAlerta).toHaveBeenCalledWith(
-      'token-de-prueba',
-      ANA.reserva_id,
-      'Se verificó en la puerta'
-    );
+    expect(resolverAlerta).toHaveBeenCalledWith('token-de-prueba', ANA.reserva_id, {
+      decision: 'ninguno',
+      nota: 'Se verificó en la puerta',
+    });
     expect(screen.getByText(TEXTO_LUIS)).toBeTruthy();
-    expect(screen.getByText('Incidente de Ana Pérez resuelto.')).toBeTruthy();
+    expect(screen.getByText('Incidente de Ana Pérez resuelto: no se admitió ningún ingreso.')).toBeTruthy();
   });
 
   it('si otro administrador ya lo resolvió (409), avisa y actualiza el listado', async () => {
@@ -128,6 +148,7 @@ describe('Panel de alertas de clonación', () => {
     await screen.findByText(TEXTO_ANA);
 
     fireEvent.click(screen.getByRole('button', { name: 'Resolver incidente' }));
+    fireEvent.click(screen.getByLabelText('No admitir a ninguno'));
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar resolución' }));
 
     expect(await screen.findByText(/ya había sido resuelto por otro administrador/)).toBeTruthy();
@@ -147,8 +168,8 @@ describe('Horario y dispositivo de cada intento (30.3)', () => {
     // La detección es de las 18:30 UTC: la hora de sincronización, que no debe usarse como hora de escaneo
     fecha_alerta_clonacion: '2026-12-07T18:30:00+00:00',
     intentos: [
-      { tipo: 'aceptado', fecha_escaneo: '2026-12-07T17:02:10+00:00', dispositivo_id: '3f9a1c2e-1111-4222-8333-444455556666' },
-      { tipo: 'rechazado', fecha_escaneo: '2026-12-07T17:20:45+00:00', dispositivo_id: '9d8e7f6a-aaaa-4bbb-8ccc-ddddeeeeffff' },
+      intento('aceptado', '2026-12-07T17:02:10+00:00', '3f9a1c2e-1111-4222-8333-444455556666'),
+      intento('rechazado', '2026-12-07T17:20:45+00:00', '9d8e7f6a-aaaa-4bbb-8ccc-ddddeeeeffff'),
     ],
   };
 
@@ -190,8 +211,8 @@ describe('Horario y dispositivo de cada intento (30.3)', () => {
     const clonEscaneadoAntes: AlertaClonacion = {
       ...CLONADA,
       intentos: [
-        { tipo: 'rechazado', fecha_escaneo: '2026-12-07T16:55:00+00:00', dispositivo_id: 'bbbbbbbb-0000' },
-        { tipo: 'aceptado', fecha_escaneo: '2026-12-07T17:02:10+00:00', dispositivo_id: 'aaaaaaaa-0000' },
+        intento('rechazado', '2026-12-07T16:55:00+00:00', 'bbbbbbbb-0000'),
+        intento('aceptado', '2026-12-07T17:02:10+00:00', 'aaaaaaaa-0000'),
       ],
     };
     vi.mocked(listarAlertas).mockResolvedValue([clonEscaneadoAntes]);
@@ -206,7 +227,7 @@ describe('Horario y dispositivo de cada intento (30.3)', () => {
 
   it('un ingreso sin dispositivo guardado dice "Dispositivo desconocido"', async () => {
     vi.mocked(listarAlertas).mockResolvedValue([
-      { ...CLONADA, intentos: [{ tipo: 'aceptado', fecha_escaneo: '2026-12-07T17:02:10+00:00', dispositivo_id: null }] },
+      { ...CLONADA, intentos: [intento('aceptado', '2026-12-07T17:02:10+00:00', null)] },
     ]);
 
     renderizar();
@@ -217,7 +238,7 @@ describe('Horario y dispositivo de cada intento (30.3)', () => {
 
   it('un intento sin hora lo dice y no muestra una fecha inventada', async () => {
     vi.mocked(listarAlertas).mockResolvedValue([
-      { ...CLONADA, intentos: [{ tipo: 'rechazado', fecha_escaneo: null, dispositivo_id: 'cccccccc-0000' }] },
+      { ...CLONADA, intentos: [intento('rechazado', null, 'cccccccc-0000')] },
     ]);
 
     renderizar();
@@ -249,7 +270,7 @@ describe('Horario y dispositivo de cada intento (30.3)', () => {
   it('cada incidente muestra sus propios intentos', async () => {
     const OTRA: AlertaClonacion = {
       ...LUIS,
-      intentos: [{ tipo: 'aceptado', fecha_escaneo: '2026-12-07T12:00:00+00:00', dispositivo_id: 'dddddddd-0000' }],
+      intentos: [intento('aceptado', '2026-12-07T12:00:00+00:00', 'dddddddd-0000')],
     };
     vi.mocked(listarAlertas).mockResolvedValue([CLONADA, OTRA]);
 
@@ -261,5 +282,153 @@ describe('Horario y dispositivo de cada intento (30.3)', () => {
     expect(within(listas[0]).getAllByRole('listitem')).toHaveLength(2);
     expect(within(listas[1]).getAllByRole('listitem')).toHaveLength(1);
     expect(within(listas[1]).getByText(/Dispositivo dddddddd/)).toBeTruthy();
+  });
+});
+
+
+describe('Decidir a quién se admite (30.4)', () => {
+  beforeEach(() => {
+    vi.mocked(listarAlertas).mockReset();
+    vi.mocked(resolverAlerta).mockReset();
+  });
+  afterEach(() => cleanup());
+
+  const ORIGINAL = intento('aceptado', '2026-12-07T17:02:10+00:00', 'aaaaaaaa-0000', { id: 'ing-original', personas: 2 });
+  const CLON = intento('rechazado', '2026-12-07T17:20:45+00:00', 'bbbbbbbb-0000', { id: 'ing-clon', personas: 3 });
+  const INCIDENTE: AlertaClonacion = { ...ANA, intentos: [ORIGINAL, CLON] };
+
+  const RESUELTA = {
+    reserva_id: ANA.reserva_id,
+    estado_restaurado: 'Confirmada',
+    resuelto_por_id: 'admin-1',
+    resuelto_por_nombre: 'Admin',
+    fecha_resolucion: '2026-12-07T20:00:00+00:00',
+    decision: 'ambos' as const,
+    intento_admitido_id: null,
+    personas_admitidas: 5,
+  };
+
+  const abrir = async (alerta: AlertaClonacion = INCIDENTE) => {
+    vi.mocked(listarAlertas).mockResolvedValue([alerta]);
+    renderizar();
+    await screen.findByText(TEXTO_ANA);
+    fireEvent.click(screen.getByRole('button', { name: 'Resolver incidente' }));
+  };
+
+  it('ofrece admitir todos, admitir solo cada intento o no admitir a ninguno', async () => {
+    await abrir();
+
+    const grupo = screen.getByRole('group', { name: '¿A quién se admite?' });
+    const opciones = within(grupo).getAllByRole('radio').map((r) => r.parentElement?.textContent?.trim());
+    expect(opciones).toEqual([
+      'Admitir todos los ingresos',
+      expect.stringMatching(/Admitir solo: Ingreso aceptado de las 14:02:10 · Dispositivo aaaaaaaa · 2 personas/),
+      expect.stringMatching(/Admitir solo: Intento rechazado de las 14:20:45 · Dispositivo bbbbbbbb · 3 personas/),
+      'No admitir a ninguno',
+    ]);
+  });
+
+  it('no deja confirmar hasta que se elige una opción y no trae ninguna elegida de antemano', async () => {
+    await abrir();
+
+    const confirmar = screen.getByRole('button', { name: 'Confirmar resolución' }) as HTMLButtonElement;
+    expect(screen.getAllByRole('radio').every((r) => !(r as HTMLInputElement).checked)).toBe(true);
+    expect(confirmar.disabled).toBe(true);
+
+    fireEvent.click(screen.getByLabelText('Admitir todos los ingresos'));
+    expect(confirmar.disabled).toBe(false);
+  });
+
+  it('al abrir la confirmación el foco va a la primera opción', async () => {
+    await abrir();
+
+    expect(document.activeElement).toBe(screen.getByLabelText('Admitir todos los ingresos'));
+  });
+
+  it('admitir todos manda la decisión "ambos" sin elegir un intento', async () => {
+    vi.mocked(resolverAlerta).mockResolvedValue(RESUELTA);
+    await abrir();
+
+    fireEvent.click(screen.getByLabelText('Admitir todos los ingresos'));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar resolución' }));
+
+    await waitFor(() =>
+      expect(resolverAlerta).toHaveBeenCalledWith('token-de-prueba', ANA.reserva_id, { decision: 'ambos', nota: '' })
+    );
+    expect(await screen.findByText('Incidente de Ana Pérez resuelto: se admitieron todos los ingresos.')).toBeTruthy();
+  });
+
+  it('admitir solo uno manda el id del intento elegido', async () => {
+    vi.mocked(resolverAlerta).mockResolvedValue({ ...RESUELTA, decision: 'uno', intento_admitido_id: CLON.id });
+    await abrir();
+
+    fireEvent.click(screen.getByLabelText(/Admitir solo: Intento rechazado/));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar resolución' }));
+
+    await waitFor(() =>
+      expect(resolverAlerta).toHaveBeenCalledWith('token-de-prueba', ANA.reserva_id, {
+        decision: 'uno',
+        intentoId: 'ing-clon',
+        nota: '',
+      })
+    );
+    expect(await screen.findByText('Incidente de Ana Pérez resuelto: se admitió un solo ingreso.')).toBeTruthy();
+  });
+
+  it('cambiar de opción antes de confirmar manda la última elegida', async () => {
+    vi.mocked(resolverAlerta).mockResolvedValue(RESUELTA);
+    await abrir();
+
+    fireEvent.click(screen.getByLabelText(/Admitir solo: Ingreso aceptado/));
+    fireEvent.click(screen.getByLabelText(/Admitir solo: Intento rechazado/));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar resolución' }));
+
+    await waitFor(() => expect(resolverAlerta).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(resolverAlerta).mock.calls[0][2]).toMatchObject({ decision: 'uno', intentoId: 'ing-clon' });
+  });
+
+  it('los intentos que ya no se admitieron se ven como historial y no se ofrecen para admitir', async () => {
+    const DESCARTADO = intento('rechazado', '2026-12-07T16:00:00+00:00', 'cccccccc-0000', { admitido: false });
+    await abrir({ ...ANA, intentos: [DESCARTADO, ORIGINAL, CLON] });
+
+    const filas = within(screen.getByRole('list', { name: /Escaneos de este QR/ })).getAllByRole('listitem');
+    expect(filas[0].textContent).toMatch(/Dispositivo cccccccc.*No admitido/);
+    expect(filas[1].textContent).not.toMatch(/No admitido/);
+    expect(screen.getAllByRole('radio')).toHaveLength(4); // todos + 2 candidatos + ninguno
+    expect(screen.queryByLabelText(/cccccccc/)).toBeNull();
+  });
+
+  it('cada escaneo muestra cuántas personas declaraba', async () => {
+    vi.mocked(listarAlertas).mockResolvedValue([INCIDENTE]);
+    renderizar();
+    await screen.findByText(TEXTO_ANA);
+
+    const filas = within(screen.getByRole('list', { name: /Escaneos de este QR/ })).getAllByRole('listitem');
+    expect(filas[0].textContent).toMatch(/2 personas/);
+    expect(filas[1].textContent).toMatch(/3 personas/);
+  });
+
+  it('cancelar descarta la elección y la próxima vez no hay nada elegido', async () => {
+    await abrir();
+    fireEvent.click(screen.getByLabelText('No admitir a ninguno'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Resolver incidente' }));
+
+    expect((screen.getByLabelText('No admitir a ninguno') as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByRole('button', { name: 'Confirmar resolución' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(resolverAlerta).not.toHaveBeenCalled();
+  });
+
+  it('si el servidor rechaza la decisión, muestra el error y deja la elección para reintentar', async () => {
+    vi.mocked(resolverAlerta).mockRejectedValue(new AlertasApiError(422, 'El ingreso elegido no pertenece a este incidente.'));
+    await abrir();
+
+    fireEvent.click(screen.getByLabelText(/Admitir solo: Intento rechazado/));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar resolución' }));
+
+    expect((await screen.findByRole('alert')).textContent).toMatch(/no pertenece a este incidente/);
+    expect((screen.getByLabelText(/Admitir solo: Intento rechazado/) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText(TEXTO_ANA)).toBeTruthy();
   });
 });

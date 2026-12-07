@@ -1,6 +1,6 @@
 import logging
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import List
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -12,7 +12,7 @@ from models.reserva import EstadoReservaEnum, Reserva
 from models.resolucion_alerta import ResolucionAlerta
 from models.user import RoleEnum, User
 from schemas.alerta_clonacion import AlertaClonacionOut, ResolucionAlertaOut, ResolverAlertaIn
-from services.alerta_clonacion_service import intentos_por_reserva
+from services.alerta_clonacion_service import IntentoInvalidoError, aplicar_decision, intentos_por_reserva
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ def listar_alertas_clonacion(db: Session = Depends(get_db)) -> List[AlertaClonac
 @router.post("/{reserva_id}/resolver", response_model=ResolucionAlertaOut)
 def resolver_alerta_clonacion(
     reserva_id: UUID,
-    payload: Optional[ResolverAlertaIn] = None,
+    payload: ResolverAlertaIn,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> ResolucionAlertaOut:
@@ -70,6 +70,13 @@ def resolver_alerta_clonacion(
     fecha_resolucion = datetime.now(timezone.utc)
     fecha_deteccion = reserva.fecha_alerta_clonacion
 
+    # Primero se decide qué ingresos cuentan y después se levanta la alerta: todo en la misma transacción
+    try:
+        resultado = aplicar_decision(db, reserva.id, payload.decision, payload.intento_id)
+    except IntentoInvalidoError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+
     estado_restaurado = reserva.resolver_alerta_clonacion()
     db.add(ResolucionAlerta(
         reserva_id=reserva.id,
@@ -77,7 +84,9 @@ def resolver_alerta_clonacion(
         fecha_deteccion=fecha_deteccion,
         fecha_resolucion=fecha_resolucion,
         estado_restaurado=estado_restaurado,
-        nota=payload.nota if payload else None,
+        nota=payload.nota,
+        decision=payload.decision,
+        intento_admitido_id=resultado.intento_admitido_id,
     ))
 
     # El estado y la auditoría se guardan juntos: o quedan los dos o ninguno
@@ -97,4 +106,7 @@ def resolver_alerta_clonacion(
         resuelto_por_id=admin_id,
         resuelto_por_nombre=admin_nombre,
         fecha_resolucion=fecha_resolucion,
+        decision=payload.decision,
+        intento_admitido_id=resultado.intento_admitido_id,
+        personas_admitidas=resultado.personas_admitidas,
     )

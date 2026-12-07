@@ -2,7 +2,18 @@ import { useEnfocarAviso } from '@/hooks/useFocoDeFormulario';
 import { useState } from 'react';
 import { TarjetaIncidente } from '@/components/admin/TarjetaIncidente';
 import { useAlertas } from '@/hooks/useAlertas';
-import { AlertasApiError, type AlertaClonacion } from '@/services/alertasService';
+import {
+  AlertasApiError,
+  type AlertaClonacion,
+  type DatosResolucion,
+  type DecisionIncidente,
+} from '@/services/alertasService';
+
+const RESULTADO: Record<DecisionIncidente, string> = {
+  ambos: 'se admitieron todos los ingresos.',
+  uno: 'se admitió un solo ingreso.',
+  ninguno: 'no se admitió ningún ingreso.',
+};
 
 export function Alertas() {
   const { alertas, estado, error, actualizando, recargar, resolver } = useAlertas();
@@ -10,10 +21,10 @@ export function Alertas() {
   // Al resolver, la tarjeta sale del listado: el foco pasa al aviso (27.3)
   const refAviso = useEnfocarAviso<HTMLParagraphElement>(aviso ?? '');
 
-  const manejarResolver = async (alerta: AlertaClonacion, nota: string): Promise<void> => {
+  const manejarResolver = async (alerta: AlertaClonacion, datos: DatosResolucion): Promise<void> => {
     try {
-      await resolver(alerta.reserva_id, nota);
-      setAviso(`Incidente de ${alerta.titular} resuelto.`);
+      await resolver(alerta.reserva_id, datos);
+      setAviso(`Incidente de ${alerta.titular} resuelto: ${RESULTADO[datos.decision]}`);
     } catch (e) {
       if (e instanceof AlertasApiError && e.status === 409) {
         setAviso('Ese incidente ya había sido resuelto por otro administrador. Se actualizó el listado.');

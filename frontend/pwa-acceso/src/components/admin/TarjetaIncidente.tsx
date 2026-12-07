@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { mensajeDeError, type AlertaClonacion, type IntentoIngreso } from '@/services/alertasService';
+import {
+  mensajeDeError,
+  type AlertaClonacion,
+  type DatosResolucion,
+  type IntentoIngreso,
+} from '@/services/alertasService';
 import { ZONA_NEGOCIO } from '@/utils/vigenciaQR';
 
 interface Props {
   alerta: AlertaClonacion;
-  onResolver: (alerta: AlertaClonacion, nota: string) => Promise<void>;
+  onResolver: (alerta: AlertaClonacion, datos: DatosResolucion) => Promise<void>;
 }
 
 const formatearFechaHora = (iso: string | null): string =>
@@ -23,11 +28,22 @@ const FORMATO_ESCANEO = new Intl.DateTimeFormat('es-AR', {
   hourCycle: 'h23',
 });
 
+const FORMATO_HORA = new Intl.DateTimeFormat('es-AR', {
+  timeZone: ZONA_NEGOCIO,
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
+
 // El tipo se lee en texto, no solo por el orden o el color
 const ETIQUETA_INTENTO: Record<IntentoIngreso['tipo'], string> = {
   aceptado: 'Ingreso aceptado',
   rechazado: 'Intento rechazado',
 };
+
+// Una opción de "admitir solo uno" describe el intento con los mismos datos que la lista de escaneos
+const personasEnTexto = (n: number): string => (n === 1 ? '1 persona' : `${n} personas`);
 
 // El identificador completo es largo: alcanza con el principio para distinguir un celular de otro
 const nombreDeDispositivo = (id: string | null): string =>
@@ -39,21 +55,26 @@ const formatearFecha = (iso: string): string => iso.split('-').reverse().join('/
 export function TarjetaIncidente({ alerta, onResolver }: Props) {
   const [confirmando, setConfirmando] = useState(false);
   const [nota, setNota] = useState('');
+  // Elección del administrador: "ambos", "ninguno" o el id del intento que se admite solo
+  const [eleccion, setEleccion] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const idNota = `nota-${alerta.reserva_id}`;
   const idTitulo = `incidente-${alerta.reserva_id}`;
   const idIntentos = `intentos-${alerta.reserva_id}`;
+  const nombreOpcion = `decision-${alerta.reserva_id}`;
+  // Pueden admitirse los ingresos que hoy cuentan y los intentos sin decidir; los ya descartados quedan solo como historial
+  const candidatos = alerta.intentos.filter((i) => i.admitido !== false);
 
   // "Resolver incidente" se reemplaza por la confirmación: el foco pasa a la nota y, si se
   // cancela, vuelve al botón (27.3). Si se resuelve, la tarjeta sale y Alertas enfoca el aviso
-  const refNota = useRef<HTMLTextAreaElement>(null);
+  const refPrimeraOpcion = useRef<HTMLInputElement>(null);
   const refBotonResolver = useRef<HTMLButtonElement>(null);
   const volverAlBoton = useRef(false);
 
   useEffect(() => {
     if (confirmando) {
-      refNota.current?.focus();
+      refPrimeraOpcion.current?.focus();
     } else if (volverAlBoton.current) {
       volverAlBoton.current = false;
       refBotonResolver.current?.focus();
@@ -63,13 +84,20 @@ export function TarjetaIncidente({ alerta, onResolver }: Props) {
   const cancelar = () => {
     volverAlBoton.current = true;
     setConfirmando(false);
+    setEleccion(null);
+    setError(null);
   };
 
   const confirmar = async (): Promise<void> => {
+    if (eleccion === null) return;
     setEnviando(true);
     setError(null);
+    const datos: DatosResolucion =
+      eleccion === 'ambos' || eleccion === 'ninguno'
+        ? { decision: eleccion, nota }
+        : { decision: 'uno', intentoId: eleccion, nota };
     try {
-      await onResolver(alerta, nota);
+      await onResolver(alerta, datos);
       setConfirmando(false);
     } catch (e) {
       setError(mensajeDeError(e));
@@ -100,8 +128,8 @@ export function TarjetaIncidente({ alerta, onResolver }: Props) {
         <p style={{ margin: 0, fontSize: 14 }}>No hay escaneos registrados para esta reserva.</p>
       ) : (
         <ol aria-labelledby={idIntentos} style={{ margin: 0, paddingLeft: 20, fontSize: 14 }}>
-          {alerta.intentos.map((intento, indice) => (
-            <li key={`${intento.tipo}-${intento.fecha_escaneo ?? 'sin-hora'}-${indice}`}>
+          {alerta.intentos.map((intento) => (
+            <li key={intento.id}>
               <strong>{ETIQUETA_INTENTO[intento.tipo]}</strong>
               {' · '}
               {intento.fecha_escaneo ? (
@@ -113,6 +141,9 @@ export function TarjetaIncidente({ alerta, onResolver }: Props) {
               )}
               {' · '}
               {nombreDeDispositivo(intento.dispositivo_id)}
+              {' · '}
+              {personasEnTexto(intento.personas)}
+              {intento.admitido === false && ' · No admitido'}
             </li>
           ))}
         </ol>
@@ -132,14 +163,49 @@ export function TarjetaIncidente({ alerta, onResolver }: Props) {
         </button>
       ) : (
         <div style={{ marginTop: 12 }}>
-          <p style={{ margin: '0 0 8px' }}>
-            Confirmá solo si ya verificaste la situación en la puerta. La reserva vuelve a su estado anterior y sale del listado.
+          <fieldset disabled={enviando} style={{ margin: '0 0 12px', padding: 8 }}>
+            <legend>¿A quién se admite?</legend>
+            <label style={{ display: 'block', marginBottom: 4 }}>
+              <input
+                ref={refPrimeraOpcion}
+                type="radio"
+                name={nombreOpcion}
+                checked={eleccion === 'ambos'}
+                onChange={() => setEleccion('ambos')}
+              />{' '}
+              Admitir todos los ingresos
+            </label>
+            {candidatos.map((intento) => (
+              <label key={intento.id} style={{ display: 'block', marginBottom: 4 }}>
+                <input
+                  type="radio"
+                  name={nombreOpcion}
+                  checked={eleccion === intento.id}
+                  onChange={() => setEleccion(intento.id)}
+                />{' '}
+                {`Admitir solo: ${ETIQUETA_INTENTO[intento.tipo]} de las ${
+                  intento.fecha_escaneo ? FORMATO_HORA.format(new Date(intento.fecha_escaneo)) : 'hora desconocida'
+                } · ${nombreDeDispositivo(intento.dispositivo_id)} · ${personasEnTexto(intento.personas)}`}
+              </label>
+            ))}
+            <label style={{ display: 'block' }}>
+              <input
+                type="radio"
+                name={nombreOpcion}
+                checked={eleccion === 'ninguno'}
+                onChange={() => setEleccion('ninguno')}
+              />{' '}
+              No admitir a ninguno
+            </label>
+          </fieldset>
+          <p style={{ margin: '0 0 8px', fontSize: 14 }}>
+            Confirmá solo si ya verificaste la situación en la puerta. La ocupación se recalcula con las personas admitidas
+            y la reserva vuelve a su estado anterior.
           </p>
           <label htmlFor={idNota} style={{ display: 'block', marginBottom: 4 }}>
             Nota (opcional)
           </label>
           <textarea
-            ref={refNota}
             id={idNota}
             value={nota}
             maxLength={500}
@@ -149,7 +215,7 @@ export function TarjetaIncidente({ alerta, onResolver }: Props) {
           />
           {error && <p role="alert" style={{ color: '#b42318' }}>{error}</p>}
           <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-            <button type="button" disabled={enviando} onClick={() => void confirmar()}>
+            <button type="button" disabled={enviando || eleccion === null} onClick={() => void confirmar()}>
               {enviando ? 'Resolviendo…' : 'Confirmar resolución'}
             </button>
             <button type="button" disabled={enviando} onClick={cancelar}>
