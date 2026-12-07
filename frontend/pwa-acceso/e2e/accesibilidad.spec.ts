@@ -227,6 +227,12 @@ const PANTALLAS: Pantalla[] = [
     },
   },
   seccionDelPanel('Alertas', '/admin/alertas', 'Alertas', 'Alertas de acceso'),
+  seccionDelPanel(
+    'Historial de incidentes',
+    '/admin/historial-incidentes',
+    'Historial de incidentes',
+    'Historial de incidentes'
+  ),
   {
     // El formulario abierto con sus errores a la vista
     nombre: 'Socios: formulario con errores',

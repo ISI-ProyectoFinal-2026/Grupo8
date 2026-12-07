@@ -1,3 +1,5 @@
+import { TAMANIO_PAGINA } from '@/lib/reservasAdmin';
+
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 const BASE = `${API_URL}/api/v1/admin/alertas`;
 
@@ -47,6 +49,39 @@ export interface ResolucionAlerta {
   personas_admitidas: number;
 }
 
+/** Un incidente del historial (GET /api/v1/admin/alertas/historial): pendiente o ya resuelto. */
+export interface Incidente {
+  /** Id de la resolución; en un pendiente, el de la reserva. */
+  id: string;
+  estado: 'pendiente' | 'resuelto';
+  reserva_id: string;
+  titular: string;
+  /** Cuándo se detectó (ISO con zona); null en resoluciones anteriores a que se guardara. */
+  fecha_deteccion: string | null;
+  fecha_resolucion: string | null;
+  resuelto_por_nombre: string | null;
+  /** null en los incidentes pendientes y en las resoluciones anteriores a la 30.4. */
+  decision: DecisionIncidente | null;
+  nota: string | null;
+  /** Los escaneos de este incidente, ordenados por hora de escaneo. */
+  intentos: IntentoIngreso[];
+}
+
+export interface IncidentesPaginados {
+  total: number;
+  items: Incidente[];
+}
+
+export interface ConsultaIncidentes {
+  /** Vacío = todos. */
+  estado: '' | 'pendiente' | 'resuelto';
+  /** AAAA-MM-DD, día de Buenos Aires de la detección; vacío = sin límite. */
+  desde: string;
+  hasta: string;
+  /** Página, empezando en 0. */
+  pagina: number;
+}
+
 export class AlertasApiError extends Error {
   readonly status: number;
 
@@ -80,6 +115,23 @@ export async function listarAlertas(
   const response = await fetch(BASE, { headers: cabeceras(token), signal });
   if (!response.ok) throw await leerError(response);
   return (await response.json()) as AlertaClonacion[];
+}
+
+export async function obtenerHistorialIncidentes(
+  token: string | null,
+  { estado, desde, hasta, pagina }: ConsultaIncidentes,
+  signal?: AbortSignal
+): Promise<IncidentesPaginados> {
+  const params = new URLSearchParams({
+    skip: String(pagina * TAMANIO_PAGINA),
+    limit: String(TAMANIO_PAGINA),
+  });
+  if (estado) params.set('estado', estado);
+  if (desde) params.set('desde', desde);
+  if (hasta) params.set('hasta', hasta);
+  const response = await fetch(`${BASE}/historial?${params}`, { headers: cabeceras(token), signal });
+  if (!response.ok) throw await leerError(response);
+  return (await response.json()) as IncidentesPaginados;
 }
 
 export async function resolverAlerta(

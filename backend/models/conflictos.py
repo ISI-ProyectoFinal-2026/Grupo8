@@ -28,3 +28,8 @@ class ConflictosSincronizacion(Base):
     ingreso_creado_id = Column(
         UUID(as_uuid=True), ForeignKey("ingresos_fisicos.id", ondelete="SET NULL"), nullable=True
     )
+    # Resolución que decidió este intento (30.5). NULL mientras el incidente está pendiente
+    # y en los conflictos que no abren incidente
+    resolucion_id = Column(
+        UUID(as_uuid=True), ForeignKey("resoluciones_alerta.id", ondelete="SET NULL"), nullable=True, index=True
+    )

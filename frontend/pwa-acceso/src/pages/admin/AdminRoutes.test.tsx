@@ -82,6 +82,7 @@ describe('Shell del panel de administración (Issue 15.1)', () => {
       ['/admin/historial-ingresos', 'Historial de ingresos'],
       ['/admin/egresos', 'Egresos'],
       ['/admin/alertas', 'Alertas de acceso'],
+      ['/admin/historial-incidentes', 'Historial de incidentes'],
       ['/admin/configuracion', 'Configuración del camping'],
       ['/admin/tipos-reserva', 'Tipos de reserva'],
     ])('renderiza %s con su página inicial', (ruta, titulo) => {
@@ -108,6 +109,7 @@ describe('Shell del panel de administración (Issue 15.1)', () => {
         '/admin/historial-ingresos',
         '/admin/egresos',
         '/admin/alertas',
+        '/admin/historial-incidentes',
         '/admin/tipos-reserva',
         // Configuración va al pie de la barra lateral, justo encima de "Cerrar sesión"
         '/admin/configuracion',
@@ -122,7 +124,7 @@ describe('Shell del panel de administración (Issue 15.1)', () => {
         within(nav).getAllByRole('link', { name: /alertas/i })
       ).toHaveLength(1);
       expect(
-        within(nav).queryByRole('link', { name: /incidentes/i })
+        within(nav).queryByRole('link', { name: /^incidentes$/i })
       ).toBeNull();
     });
 
