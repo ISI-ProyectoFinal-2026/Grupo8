@@ -3,10 +3,11 @@
 import 'fake-indexeddb/auto';
 
 import type { ReactElement } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../db/db';
+import { EVENTO_OCUPACION_ACTUALIZADA } from '../lib/eventosSync';
 import { dbService } from '../services/dbService';
 import type { IJwtPayload } from '../types/security';
 import { verificarQR } from '../utils/security';
@@ -446,5 +447,71 @@ describe('ControlAcceso — sin internet no muestra la ocupación (30.1)', () =>
 
     expect(await screen.findByText('/ 50')).toBeTruthy();
     expect(screen.queryByText('Sin conexión')).toBeNull();
+  });
+});
+
+describe('ControlAcceso — ocupación real tomada del servidor (30.2)', () => {
+  beforeEach(async () => {
+    await db.configuracion.clear();
+    await db.ingresos_pendientes.clear();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(async () => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    await db.configuracion.clear();
+    await db.ingresos_pendientes.clear();
+  });
+
+  it('cuando la sincronización toma la ocupación real, la pantalla se actualiza sola', async () => {
+    await dbService.guardarCapacidadMaxima(50);
+    await dbService.guardarConfiguracion('ocupacion_actual', '5');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(bootstrapCon(50)));
+
+    renderizar(<ControlAcceso />);
+    expect(await screen.findByText('10.0%')).toBeTruthy();
+
+    // Otro guardia y los egresos del panel hacen que la ocupación real sea 40
+    await dbService.reemplazarOcupacionConServidor(40);
+    act(() => {
+      window.dispatchEvent(new Event(EVENTO_OCUPACION_ACTUALIZADA));
+    });
+
+    expect(await screen.findByText('80.0%')).toBeTruthy();
+    expect(screen.queryByText('10.0%')).toBeNull();
+  });
+
+  it('la ocupación real también controla el cupo: con el camping lleno bloquea el botón', async () => {
+    await dbService.guardarCapacidadMaxima(50);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(bootstrapCon(50)));
+
+    renderizar(<ControlAcceso />);
+    await screen.findByText('/ 50');
+    expect(botonEscanear().disabled).toBe(false);
+
+    await dbService.reemplazarOcupacionConServidor(50);
+    act(() => {
+      window.dispatchEvent(new Event(EVENTO_OCUPACION_ACTUALIZADA));
+    });
+
+    await waitFor(() => expect(botonEscanear().disabled).toBe(true));
+  });
+
+  it('al terminar de actualizar solo la ocupación (0 enviados) lo dice sin hablar de envíos', async () => {
+    await dbService.guardarCapacidadMaxima(50);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(bootstrapCon(50)));
+    renderizar(<ControlAcceso />);
+    await screen.findByText('/ 50');
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('sync-status', { detail: { estado: 'completado', detalles: { cantidad: 0 } } })
+      );
+    });
+
+    expect(await screen.findByText('¡Ocupación actualizada!')).toBeTruthy();
+    expect(screen.queryByText(/0 enviados/)).toBeNull();
   });
 });

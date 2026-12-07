@@ -1,6 +1,8 @@
 import { AUTH_EXPIRED_EVENT, leerTokenGuardia, type DetalleSesionVencida } from '@/context/AuthContext';
+import { EVENTO_OCUPACION_ACTUALIZADA } from '../lib/eventosSync';
 import { normalizarFormaPago, type FormaPago } from '../lib/formaPago';
 import { dbService } from './dbService';
+import { obtenerOcupacion, OcupacionApiError } from './ocupacionService';
 import { obtenerDispositivoId } from '../utils/dispositivo';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
@@ -57,7 +59,10 @@ interface SyncResponse {
 /** Aviso de sesión vencida. Lo usan también Estado de sincronización y el login del guardia. */
 export const MENSAJE_SESION = 'Iniciá sesión de nuevo para sincronizar. Tus ingresos siguen guardados en este dispositivo.';
 
-/** Clave de `configuracion` con la hora (ISO) de la última vez que el servidor recibió un lote. */
+/**
+ * Clave de `configuracion` con la hora (ISO) de la última vez que este celular se puso al día con
+ * el servidor: cuando el servidor recibió un lote o cuando se leyó la ocupación real (30.2).
+ */
 export const CLAVE_ULTIMA_SINCRONIZACION = 'ultima_sincronizacion';
 
 type Pendiente = Awaited<ReturnType<typeof dbService.obtenerPendientesSincronizacion>>[number];
@@ -110,6 +115,9 @@ export const syncService = {
       const pendientes = await dbService.obtenerPendientesSincronizacion();
 
       if (pendientes.length === 0) {
+        // Nada para enviar: igual se vuelve a leer la ocupación real, que puede haber cambiado
+        // por lo que sincronizaron otros guardias o por los egresos que registró el panel
+        await this.actualizarOcupacion();
         this.isSyncing = false;
         return;
       }
@@ -174,6 +182,9 @@ export const syncService = {
       // El servidor recibió y procesó el lote (aunque haya rechazado alguno): cuenta como sincronización
       await dbService.guardarConfiguracion(CLAVE_ULTIMA_SINCRONIZACION, new Date().toISOString());
 
+      // Con lo enviado ya contado en el servidor, el celular toma la ocupación real (30.2)
+      await this.actualizarOcupacion();
+
       if (sincronizados.length > 0) {
         notificarUI('completado', { cantidad: sincronizados.length });
       }
@@ -203,6 +214,58 @@ export const syncService = {
       } else {
         notificarUI('error', { mensaje: 'Sincronización pausada. Se reintentará al detectar red.' });
       }
+    }
+  },
+
+  /**
+   * Pide la ocupación real al servidor y reemplaza el contador de este celular, que solo sumaba
+   * sus propios escaneos (30.2). Las personas que siguen en la cola se le suman. Nunca lanza:
+   * devuelve false si no se pudo (sin sesión, sin red o respuesta inválida) y el contador queda igual.
+   */
+  async actualizarOcupacion(): Promise<boolean> {
+    try {
+      const token = await leerTokenGuardia();
+      if (!token) return false;
+
+      const datos = await obtenerOcupacion(token);
+      if (!Number.isInteger(datos?.ocupacion_actual) || datos.ocupacion_actual < 0) {
+        console.warn('[Ocupación] El servidor devolvió una ocupación inválida.');
+        return false;
+      }
+
+      await dbService.reemplazarOcupacionConServidor(datos.ocupacion_actual);
+      await dbService.guardarConfiguracion(CLAVE_ULTIMA_SINCRONIZACION, new Date().toISOString());
+      window.dispatchEvent(new Event(EVENTO_OCUPACION_ACTUALIZADA));
+      return true;
+    } catch (error) {
+      if (error instanceof OcupacionApiError && error.status === 401) {
+        window.dispatchEvent(
+          new CustomEvent<DetalleSesionVencida>(AUTH_EXPIRED_EVENT, { detail: { mensaje: MENSAJE_SESION } })
+        );
+      }
+      console.warn('[Ocupación] No se pudo actualizar la ocupación:', error instanceof Error ? error.message : error);
+      return false;
+    }
+  },
+
+  /**
+   * Botón "Sincronizar ahora": envía lo pendiente si hay y siempre vuelve a leer la ocupación real.
+   * Con la cola vacía el motor automático no avisa nada, así que acá se avisa el resultado.
+   */
+  async sincronizarAhora(): Promise<void> {
+    if ((await dbService.contarIngresosPendientes()) > 0) {
+      // El envío ya termina leyendo la ocupación real
+      await this.sincronizarIngresosPendientes();
+      return;
+    }
+    if (this.isSyncing) return;
+    this.isSyncing = true;
+    try {
+      const actualizada = await this.actualizarOcupacion();
+      if (actualizada) notificarUI('completado', { cantidad: 0 });
+      else notificarUI('error', { mensaje: 'No se pudo actualizar la ocupación. Probá de nuevo con Internet.' });
+    } finally {
+      this.isSyncing = false;
     }
   },
 

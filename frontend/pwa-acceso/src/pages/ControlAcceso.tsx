@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useCapacidad } from '../hooks/useCapacidad';
 import { useConexion } from '../hooks/useConexion';
+import { EVENTO_OCUPACION_ACTUALIZADA } from '../lib/eventosSync';
 import { validarAccesoQR } from '../services/accessValidationService';
 import { dbService } from '../services/dbService';
 import type { IJwtPayload } from '../types/security';
@@ -61,13 +62,28 @@ export default function ControlAcceso() {
     inicializarDB();
   }, []);
 
+  // Al sincronizar, el contador de este celular se reemplaza por la ocupación real del servidor (30.2)
+  useEffect(() => {
+    const releerOcupacion = () => {
+      dbService.obtenerOcupacion().then(setOcupacion).catch((error) => {
+        console.error('No se pudo leer la ocupación guardada:', error);
+      });
+    };
+    window.addEventListener(EVENTO_OCUPACION_ACTUALIZADA, releerOcupacion);
+    return () => window.removeEventListener(EVENTO_OCUPACION_ACTUALIZADA, releerOcupacion);
+  }, []);
+
   useEffect(() => {
     const handleSyncEvent = (e: any) => {
       const { estado, detalles } = e.detail;
       if (estado === 'iniciando' || estado === 'reintentando') {
         setSyncStatus({ estado: 'warning', mensaje: `Sincronizando ${detalles.cantidad} registros pendientes...` });
       } else if (estado === 'completado') {
-        setSyncStatus({ estado: 'success', mensaje: `¡Datos Actualizados! (${detalles.cantidad} enviados)` });
+        // Con 0 enviados solo se actualizó la ocupación (botón "Sincronizar ahora" sin pendientes)
+        setSyncStatus({
+          estado: 'success',
+          mensaje: detalles.cantidad === 0 ? '¡Ocupación actualizada!' : `¡Datos Actualizados! (${detalles.cantidad} enviados)`,
+        });
         setTimeout(() => setSyncStatus(null), 4000);
       } else if (estado === 'error') {
         setSyncStatus({ estado: 'error', mensaje: detalles.mensaje });

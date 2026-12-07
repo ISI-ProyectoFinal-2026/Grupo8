@@ -363,3 +363,41 @@ describe('dbService — Registro manual con reserva (29.1)', () => {
     expect(await db.ingresos_pendientes.count()).toBe(0);
   });
 });
+
+describe('dbService — ocupación real del servidor (30.2)', () => {
+  beforeEach(async () => {
+    await db.ingresos_pendientes.clear();
+    await db.historial.clear();
+    await db.configuracion.clear();
+  });
+
+  it('sin pendientes, el contador queda igual a la ocupación del servidor', async () => {
+    await dbService.guardarConfiguracion('ocupacion_actual', '99');
+
+    const guardada = await dbService.reemplazarOcupacionConServidor(18);
+
+    expect(guardada).toBe(18);
+    expect(await dbService.obtenerOcupacion()).toBe(18);
+  });
+
+  it('suma las personas de la cola, que el servidor todavía no cuenta', async () => {
+    await dbService.registrarIngresoManual('11111111', 'Ana', 1, 'Espontaneo'); // 2 personas
+    await dbService.registrarIngresoManual('22222222', 'Beto', 0, 'Espontaneo'); // 1 persona
+
+    const guardada = await dbService.reemplazarOcupacionConServidor(10);
+
+    expect(guardada).toBe(13);
+    expect(await dbService.obtenerOcupacion()).toBe(13);
+  });
+
+  it('un ingreso viejo sin cantidad cuenta como una persona', async () => {
+    await db.ingresos_pendientes.add({
+      jti: 'viejo-1',
+      qr_payload: { dni: '30111222' },
+      fecha_escaneo: new Date(),
+      sincronizado: false,
+    });
+
+    expect(await dbService.reemplazarOcupacionConServidor(4)).toBe(5);
+  });
+});

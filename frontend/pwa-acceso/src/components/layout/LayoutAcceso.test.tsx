@@ -25,7 +25,7 @@ vi.mock('@/services/dbService', () => ({
 }));
 // La sincronización de fondo se prueba en syncService; acá interesa que el marco la arranque
 vi.mock('@/services/syncService', () => ({
-  syncService: { iniciarBackgroundSync: vi.fn() },
+  syncService: { iniciarBackgroundSync: vi.fn(), sincronizarIngresosPendientes: vi.fn() },
 }));
 
 // Las descargas de tipos, descuentos y padrón se prueban en sus servicios; acá interesa cuándo las pide el marco
@@ -327,5 +327,18 @@ describe('Marco de la app del guardia (24.5 y 26.1)', () => {
   it('arranca la sincronización de fondo, que ya no depende de estar en el escáner (26.4)', () => {
     mostrar('/acceso/historial');
     expect(syncService.iniciarBackgroundSync).toHaveBeenCalledTimes(1);
+  });
+
+  it('al abrir la app con conexión envía lo pendiente y toma la ocupación real (30.2)', () => {
+    vi.mocked(syncService.sincronizarIngresosPendientes).mockClear();
+    mostrar('/acceso');
+    expect(syncService.sincronizarIngresosPendientes).toHaveBeenCalledTimes(1);
+  });
+
+  it('al abrir la app sin conexión no intenta sincronizar (30.2)', () => {
+    vi.mocked(syncService.sincronizarIngresosPendientes).mockClear();
+    simularConexion(false);
+    mostrar('/acceso');
+    expect(syncService.sincronizarIngresosPendientes).not.toHaveBeenCalled();
   });
 });

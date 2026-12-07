@@ -239,6 +239,27 @@ def test_un_qr_clonado_no_suma_a_la_ocupacion(db_aislada, tokens, camping_de_pru
     assert _consultar(tokens["ADMIN"])["ocupacion_actual"] == 2
 
 
+def test_lo_que_sincroniza_el_guardia_aparece_en_la_ocupacion_del_panel(db_aislada, tokens, camping_de_prueba):
+    """30.2: el panel no necesita nada extra, en su próxima consulta ya cuenta lo que llegó por bulk-sync."""
+    reserva_id = str(_reserva(db_aislada, camping_de_prueba))
+    antes = _consultar(tokens["ADMIN"])["ocupacion_actual"]
+    item = {
+        "tipo_ingreso": "QR",
+        "jti": str(uuid.uuid4()),
+        "reserva_id": reserva_id,
+        "fecha_escaneo": datetime.now(timezone.utc).isoformat(),
+        "dispositivo_id": "dispositivo-A",
+        "cantidad_personas": 2,
+    }
+
+    response = client.post(URL_SYNC, json={"ingresos": [item]}, headers=_headers(tokens["SEGURIDAD"]))
+    assert response.status_code == 200, response.text
+
+    assert _consultar(tokens["ADMIN"])["ocupacion_actual"] == antes + 2
+    # Y el guardia, que pide la ocupación justo después de sincronizar, ve el mismo número
+    assert _consultar(tokens["SEGURIDAD"])["ocupacion_actual"] == antes + 2
+
+
 def test_la_capacidad_y_el_buffer_salen_de_la_configuracion_guardada(db_aislada, tokens):
     # Se cambia dentro de la transacción del test, así que al final vuelve a como estaba
     camping = obtener_o_crear_camping(db_aislada)
@@ -269,6 +290,16 @@ def test_sin_token_devuelve_401():
     assert client.get(URL_OCUPACION).status_code == 401
 
 
-@pytest.mark.parametrize("rol", ["SEGURIDAD", "CLIENTE"])
-def test_otros_roles_reciben_403(rol, tokens):
-    assert client.get(URL_OCUPACION, headers=_headers(tokens[rol])).status_code == 403
+def test_el_cliente_recibe_403(tokens):
+    assert client.get(URL_OCUPACION, headers=_headers(tokens["CLIENTE"])).status_code == 403
+
+
+def test_el_guardia_puede_consultar_la_ocupacion(db_aislada, tokens, ids):
+    """La PWA del guardia la pide después de sincronizar (30.2): ve lo mismo que el administrador."""
+    _ingreso(db_aislada, 5)
+    _egreso(db_aislada, 2, ids["ADMIN"])
+
+    del_guardia = _consultar(tokens["SEGURIDAD"])
+
+    assert del_guardia["ocupacion_actual"] == 3
+    assert del_guardia == _consultar(tokens["ADMIN"])
