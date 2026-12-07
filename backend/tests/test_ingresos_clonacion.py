@@ -924,6 +924,224 @@ def test_el_reintento_de_un_ingreso_no_admitido_sigue_siendo_reintento(tokens, c
     assert _ocupacion() == antes
 
 
+# ---------- Historial de incidentes (30.5) ----------
+
+URL_HISTORIAL = f"{URL_ALERTAS}/historial"
+
+
+def _historial(tokens: Dict[str, str], **parametros) -> Dict[str, object]:
+    response = client.get(URL_HISTORIAL, params=parametros, headers=_headers(tokens["ADMIN"]))
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _incidentes_de(tokens: Dict[str, str], reserva_id: str, **parametros) -> List[Dict[str, object]]:
+    """Los incidentes de una reserva (la base puede tener otros). Pide una página grande."""
+    datos = _historial(tokens, limit=100, **parametros)
+    return [i for i in datos["items"] if i["reserva_id"] == reserva_id]
+
+
+def _mover_deteccion(reserva_id: str, nueva: datetime) -> None:
+    """Cambia la fecha de detección (UTC sin zona) del incidente pendiente y de las resoluciones de la reserva."""
+    db = SessionLocal()
+    try:
+        db.query(Reserva).filter(Reserva.id == uuid.UUID(reserva_id)).update({"fecha_alerta_clonacion": nueva})
+        db.query(ResolucionAlerta).filter(
+            ResolucionAlerta.reserva_id == uuid.UUID(reserva_id)
+        ).update({"fecha_deteccion": nueva})
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_el_historial_sin_token_devuelve_401():
+    assert client.get(URL_HISTORIAL).status_code == 401
+
+
+@pytest.mark.parametrize("rol", ["CLIENTE", "SEGURIDAD"])
+def test_el_historial_para_roles_que_no_son_admin_devuelve_403(rol, tokens):
+    assert client.get(URL_HISTORIAL, headers=_headers(tokens[rol])).status_code == 403
+
+
+def test_un_incidente_pendiente_aparece_con_su_fecha_su_reserva_y_sus_intentos(tokens, crear_reserva):
+    reserva_id = crear_reserva("Ana Pérez")
+    _incidente(tokens, reserva_id)
+
+    (incidente,) = _incidentes_de(tokens, reserva_id)
+
+    assert incidente["estado"] == "pendiente"
+    assert incidente["titular"] == "Ana Pérez"
+    assert incidente["fecha_deteccion"] is not None
+    assert incidente["fecha_resolucion"] is None and incidente["decision"] is None
+    assert [(i["tipo"], i["dispositivo_id"], i["personas"]) for i in incidente["intentos"]] == [
+        ("aceptado", "dispositivo-A", 2), ("rechazado", "dispositivo-B", 3),
+    ]
+
+
+def test_un_incidente_resuelto_muestra_quien_cuando_y_que_decidio(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    _incidente(tokens, reserva_id)
+    _resolver(reserva_id, tokens["ADMIN"], "Mostró el DNI", decision="ambos")
+
+    (incidente,) = _incidentes_de(tokens, reserva_id)
+
+    assert incidente["estado"] == "resuelto"
+    assert incidente["decision"] == "ambos"
+    assert incidente["nota"] == "Mostró el DNI"
+    assert incidente["resuelto_por_nombre"] == "Usuario ADMIN"
+    assert incidente["fecha_resolucion"] is not None and incidente["fecha_deteccion"] is not None
+    assert incidente["id"] != reserva_id  # el id de un resuelto es el de su resolución
+    # Con "ambos", el original y el clon quedaron admitidos
+    assert [(i["tipo"], i["admitido"]) for i in incidente["intentos"]] == [("aceptado", True), ("rechazado", True)]
+
+
+def test_un_incidente_resuelto_con_ninguno_marca_cada_intento_como_no_admitido(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    _incidente(tokens, reserva_id)
+    _resolver(reserva_id, tokens["ADMIN"], decision="ninguno")
+
+    (incidente,) = _incidentes_de(tokens, reserva_id)
+
+    assert incidente["decision"] == "ninguno"
+    assert [i["admitido"] for i in incidente["intentos"]] == [False, False]
+
+
+def test_al_resolver_cada_intento_queda_vinculado_a_su_resolucion(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    _incidente(tokens, reserva_id)
+    _resolver(reserva_id, tokens["ADMIN"], decision="ninguno")
+
+    assert [c.resolucion_id for c in _conflictos(reserva_id)] == [_resoluciones(reserva_id)[0].id]
+
+
+def test_el_filtro_por_estado_separa_pendientes_y_resueltos(tokens, crear_reserva):
+    resuelta = crear_reserva()
+    pendiente = crear_reserva()
+    _incidente(tokens, resuelta)
+    _resolver(resuelta, tokens["ADMIN"], decision="ninguno")
+    _incidente(tokens, pendiente)
+
+    def estados(**filtro):
+        return {(i["reserva_id"], i["estado"]) for i in _historial(tokens, limit=100, **filtro)["items"]}
+
+    assert {(resuelta, "resuelto"), (pendiente, "pendiente")} <= estados()
+    assert (resuelta, "resuelto") in estados(estado="resuelto")
+    assert (pendiente, "pendiente") not in estados(estado="resuelto")
+    assert (pendiente, "pendiente") in estados(estado="pendiente")
+    assert (resuelta, "resuelto") not in estados(estado="pendiente")
+
+
+def test_un_estado_desconocido_devuelve_422(tokens):
+    response = client.get(URL_HISTORIAL, params={"estado": "otro"}, headers=_headers(tokens["ADMIN"]))
+    assert response.status_code == 422
+
+
+def test_cada_incidente_de_una_misma_reserva_trae_solo_sus_intentos(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    jti = str(uuid.uuid4())
+    _sincronizar(tokens, [_item_escaneado(reserva_id, jti, "dispositivo-A", 90)])
+    _sincronizar(tokens, [_item_escaneado(reserva_id, jti, "dispositivo-B", 80)])
+    _resolver(reserva_id, tokens["ADMIN"], decision="uno",
+              intento_id=_alerta_de(tokens, reserva_id)["intentos"][0]["id"])
+    _sincronizar(tokens, [_item_escaneado(reserva_id, jti, "dispositivo-C", 5)])
+
+    incidentes = _incidentes_de(tokens, reserva_id)
+
+    por_estado = {i["estado"]: i for i in incidentes}
+    assert len(incidentes) == 2
+    assert [i["dispositivo_id"] for i in por_estado["resuelto"]["intentos"]] == ["dispositivo-A", "dispositivo-B"]
+    assert [i["dispositivo_id"] for i in por_estado["pendiente"]["intentos"]] == ["dispositivo-A", "dispositivo-C"]
+
+
+def test_un_intento_escaneado_antes_de_resolver_pero_sincronizado_despues_va_al_incidente_nuevo(tokens, crear_reserva):
+    """Una PWA sin internet escaneó hace 2 horas y recién ahora sincroniza: pertenece al incidente que abre."""
+    reserva_id = crear_reserva()
+    jti = str(uuid.uuid4())
+    _sincronizar(tokens, [_item_escaneado(reserva_id, jti, "dispositivo-A", 180)])
+    _sincronizar(tokens, [_item_escaneado(reserva_id, jti, "dispositivo-B", 170)])
+    _resolver(reserva_id, tokens["ADMIN"], decision="ninguno")
+    _sincronizar(tokens, [_item_escaneado(reserva_id, jti, "dispositivo-C", 120)])
+
+    por_estado = {i["estado"]: i for i in _incidentes_de(tokens, reserva_id)}
+
+    assert "dispositivo-C" not in [i["dispositivo_id"] for i in por_estado["resuelto"]["intentos"]]
+    assert "dispositivo-C" in [i["dispositivo_id"] for i in por_estado["pendiente"]["intentos"]]
+
+
+def test_el_historial_va_del_incidente_mas_nuevo_al_mas_viejo(tokens, crear_reserva):
+    vieja = crear_reserva()
+    nueva = crear_reserva()
+    _incidente(tokens, vieja)
+    _incidente(tokens, nueva)
+    _mover_deteccion(vieja, datetime(2026, 1, 10, 12, 0))
+    _mover_deteccion(nueva, datetime(2026, 1, 20, 12, 0))
+
+    ids = [i["reserva_id"] for i in _historial(tokens, desde="2026-01-01", hasta="2026-01-31", limit=100)["items"]]
+
+    assert ids.index(nueva) < ids.index(vieja)
+
+
+def test_el_filtro_de_fechas_usa_el_dia_de_buenos_aires_con_los_dos_extremos_incluidos(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    _incidente(tokens, reserva_id)
+    # 02:30 UTC del 2 de enero = 23:30 del 1 de enero en Buenos Aires
+    _mover_deteccion(reserva_id, datetime(2026, 1, 2, 2, 30))
+
+    assert _incidentes_de(tokens, reserva_id, desde="2026-01-01", hasta="2026-01-01")
+    assert not _incidentes_de(tokens, reserva_id, desde="2026-01-02", hasta="2026-01-02")
+    assert _incidentes_de(tokens, reserva_id, desde="2026-01-01")  # solo desde
+    assert _incidentes_de(tokens, reserva_id, hasta="2026-01-01")  # solo hasta
+    assert not _incidentes_de(tokens, reserva_id, hasta="2025-12-31")
+
+
+def test_el_filtro_de_fechas_alcanza_tambien_a_los_resueltos(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    _incidente(tokens, reserva_id)
+    _resolver(reserva_id, tokens["ADMIN"], decision="ninguno")
+    _mover_deteccion(reserva_id, datetime(2026, 3, 5, 15, 0))
+
+    assert _incidentes_de(tokens, reserva_id, estado="resuelto", desde="2026-03-05", hasta="2026-03-05")
+    assert not _incidentes_de(tokens, reserva_id, estado="resuelto", desde="2026-03-06", hasta="2026-03-06")
+
+
+def test_una_resolucion_sin_fecha_de_deteccion_se_lista_sin_filtro_y_queda_fuera_con_fechas(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    _incidente(tokens, reserva_id)
+    _resolver(reserva_id, tokens["ADMIN"], decision="ninguno")
+    db = SessionLocal()
+    try:
+        db.query(ResolucionAlerta).filter(
+            ResolucionAlerta.reserva_id == uuid.UUID(reserva_id)
+        ).update({"fecha_deteccion": None})
+        db.commit()
+    finally:
+        db.close()
+
+    (sin_filtro,) = _incidentes_de(tokens, reserva_id)
+
+    assert sin_filtro["fecha_deteccion"] is None
+    assert not _incidentes_de(tokens, reserva_id, desde="2020-01-01")
+
+
+def test_desde_posterior_a_hasta_devuelve_422(tokens):
+    response = client.get(
+        URL_HISTORIAL, params={"desde": "2026-02-10", "hasta": "2026-02-01"}, headers=_headers(tokens["ADMIN"])
+    )
+    assert response.status_code == 422
+
+
+def test_el_historial_se_pagina_y_el_total_no_depende_de_la_pagina(tokens, crear_reserva):
+    for _ in range(3):
+        _incidente(tokens, crear_reserva())
+
+    primera = _historial(tokens, limit=2, skip=0)
+    segunda = _historial(tokens, limit=2, skip=2)
+
+    assert len(primera["items"]) == 2
+    assert primera["total"] == segunda["total"] >= 3
+    assert not ({i["id"] for i in primera["items"]} & {i["id"] for i in segunda["items"]})
+
+
 # ---------- Reglas del modelo (sin base de datos) ----------
 
 @pytest.mark.parametrize(

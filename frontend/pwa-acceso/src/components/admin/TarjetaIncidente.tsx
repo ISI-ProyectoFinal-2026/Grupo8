@@ -3,9 +3,14 @@ import {
   mensajeDeError,
   type AlertaClonacion,
   type DatosResolucion,
-  type IntentoIngreso,
 } from '@/services/alertasService';
-import { ZONA_NEGOCIO } from '@/utils/vigenciaQR';
+import {
+  ETIQUETA_INTENTO,
+  FORMATO_ESCANEO,
+  FORMATO_HORA,
+  nombreDeDispositivo,
+  personasEnTexto,
+} from '@/lib/incidentes';
 
 interface Props {
   alerta: AlertaClonacion;
@@ -14,40 +19,6 @@ interface Props {
 
 const formatearFechaHora = (iso: string | null): string =>
   iso ? new Date(iso).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' }) : 'sin fecha registrada';
-
-// La hora de cada escaneo va con segundos y siempre en Buenos Aires y en 24 h: los intentos de un
-// clon suelen estar a pocos minutos y el administrador puede abrir el panel desde otra zona
-const FORMATO_ESCANEO = new Intl.DateTimeFormat('es-AR', {
-  timeZone: ZONA_NEGOCIO,
-  day: '2-digit',
-  month: '2-digit',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hourCycle: 'h23',
-});
-
-const FORMATO_HORA = new Intl.DateTimeFormat('es-AR', {
-  timeZone: ZONA_NEGOCIO,
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hourCycle: 'h23',
-});
-
-// El tipo se lee en texto, no solo por el orden o el color
-const ETIQUETA_INTENTO: Record<IntentoIngreso['tipo'], string> = {
-  aceptado: 'Ingreso aceptado',
-  rechazado: 'Intento rechazado',
-};
-
-// Una opción de "admitir solo uno" describe el intento con los mismos datos que la lista de escaneos
-const personasEnTexto = (n: number): string => (n === 1 ? '1 persona' : `${n} personas`);
-
-// El identificador completo es largo: alcanza con el principio para distinguir un celular de otro
-const nombreDeDispositivo = (id: string | null): string =>
-  id ? `Dispositivo ${id.slice(0, 8)}` : 'Dispositivo desconocido';
 
 // La fecha de ingreso viene sin hora: se da vuelta el texto y no se pasa por Date, para que la zona horaria no la corra un día
 const formatearFecha = (iso: string): string => iso.split('-').reverse().join('/');

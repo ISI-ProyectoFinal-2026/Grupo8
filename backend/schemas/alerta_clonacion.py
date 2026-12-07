@@ -84,3 +84,29 @@ class ResolucionAlertaOut(BaseModel):
     intento_admitido_id: Optional[UUID] = None
     # Personas que sumaron a la ocupación por lo decidido en este incidente
     personas_admitidas: int = 0
+
+
+class IncidenteOut(BaseModel):
+    """Un incidente de QR duplicado en el historial del panel: pendiente o ya resuelto (30.5)."""
+    # Id de la resolución; en un incidente pendiente es el de la reserva
+    id: UUID
+    estado: Literal["pendiente", "resuelto"]
+    reserva_id: UUID
+    titular: str
+    # Cuándo se detectó (hora de sincronización); None en resoluciones anteriores a que se guardara
+    fecha_deteccion: Optional[datetime] = None
+    fecha_resolucion: Optional[datetime] = None
+    resuelto_por_nombre: Optional[str] = None
+    decision: Optional[DecisionAlertaEnum] = None
+    nota: Optional[str] = None
+    # Los escaneos de este incidente ordenados por hora de escaneo
+    intentos: List[IntentoIngresoOut] = Field(default_factory=list)
+
+    @field_serializer("fecha_deteccion", "fecha_resolucion")
+    def _serializar_fecha(self, valor: Optional[datetime]) -> Optional[str]:
+        return _con_zona(valor)
+
+
+class IncidentesPaginados(BaseModel):
+    total: int
+    items: List[IncidenteOut]

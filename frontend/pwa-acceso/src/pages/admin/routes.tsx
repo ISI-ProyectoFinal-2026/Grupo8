@@ -1,5 +1,6 @@
 import {
   ClipboardList,
+  FileClock,
   DoorOpen,
   History,
   Home,
@@ -15,6 +16,7 @@ import Configuracion from './Configuracion';
 import Descuentos from './Descuentos';
 import Egresos from './Egresos';
 import GestionReservas from './GestionReservas';
+import HistorialIncidentes from './HistorialIncidentes';
 import HistorialIngresos from './HistorialIngresos';
 import Inicio from './Inicio';
 import Socios from './Socios';
@@ -72,6 +74,13 @@ export const adminRoutes: AdminRoute[] = [
     titulo: 'Alertas',
     icono: ShieldAlert,
     element: <Alertas />,
+  },
+  // Historial de los incidentes de QR duplicado, pendientes y resueltos (30.5)
+  {
+    path: 'historial-incidentes',
+    titulo: 'Historial de incidentes',
+    icono: FileClock,
+    element: <HistorialIncidentes />,
   },
   {
     path: 'configuracion',

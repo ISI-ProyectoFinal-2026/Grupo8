@@ -1,18 +1,24 @@
 import logging
+import uuid
 from datetime import datetime, timezone
-from typing import List
+from datetime import date
+from typing import List, Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from core.database import get_db
 from core.dependencies import get_current_user, require_role
 from models.reserva import EstadoReservaEnum, Reserva
-from models.resolucion_alerta import ResolucionAlerta
+from models.resolucion_alerta import DecisionAlertaEnum, ResolucionAlerta
 from models.user import RoleEnum, User
-from schemas.alerta_clonacion import AlertaClonacionOut, ResolucionAlertaOut, ResolverAlertaIn
-from services.alerta_clonacion_service import IntentoInvalidoError, aplicar_decision, intentos_por_reserva
+from schemas.alerta_clonacion import (
+    AlertaClonacionOut, IncidentesPaginados, ResolucionAlertaOut, ResolverAlertaIn,
+)
+from services.alerta_clonacion_service import (
+    IntentoInvalidoError, aplicar_decision, intentos_por_reserva, listar_incidentes,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +52,27 @@ def listar_alertas_clonacion(db: Session = Depends(get_db)) -> List[AlertaClonac
     ]
 
 
+@router.get("/historial", response_model=IncidentesPaginados)
+def historial_de_incidentes(
+    estado: Optional[Literal["pendiente", "resuelto"]] = Query(None, description="Sin valor: todos"),
+    desde: Optional[date] = Query(None, description="Primer día de detección, AAAA-MM-DD (incluido)"),
+    hasta: Optional[date] = Query(None, description="Último día de detección, AAAA-MM-DD (incluido)"),
+    skip: int = Query(0, ge=0, description="Cantidad de incidentes a omitir (paginación)"),
+    limit: int = Query(20, ge=1, le=100, description="Cantidad de incidentes por página"),
+    db: Session = Depends(get_db),
+) -> IncidentesPaginados:
+    """
+    Todos los incidentes de QR duplicado, pendientes y resueltos, del más nuevo al más viejo (30.5).
+    Los días son de Buenos Aires y se filtran por la fecha de detección.
+    """
+    if desde is not None and hasta is not None and desde > hasta:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="La fecha 'desde' no puede ser posterior a 'hasta'.",
+        )
+    return listar_incidentes(db, estado, desde, hasta, skip, limit)
+
+
 @router.post("/{reserva_id}/resolver", response_model=ResolucionAlertaOut)
 def resolver_alerta_clonacion(
     reserva_id: UUID,
@@ -70,15 +97,10 @@ def resolver_alerta_clonacion(
     fecha_resolucion = datetime.now(timezone.utc)
     fecha_deteccion = reserva.fecha_alerta_clonacion
 
-    # Primero se decide qué ingresos cuentan y después se levanta la alerta: todo en la misma transacción
-    try:
-        resultado = aplicar_decision(db, reserva.id, payload.decision, payload.intento_id)
-    except IntentoInvalidoError as exc:
-        db.rollback()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
-
     estado_restaurado = reserva.resolver_alerta_clonacion()
+    resolucion_id = uuid.uuid4()
     db.add(ResolucionAlerta(
+        id=resolucion_id,
         reserva_id=reserva.id,
         resuelto_por_id=admin_id,
         fecha_deteccion=fecha_deteccion,
@@ -86,8 +108,16 @@ def resolver_alerta_clonacion(
         estado_restaurado=estado_restaurado,
         nota=payload.nota,
         decision=payload.decision,
-        intento_admitido_id=resultado.intento_admitido_id,
+        intento_admitido_id=payload.intento_id if payload.decision == DecisionAlertaEnum.UNO else None,
     ))
+    db.flush()  # los intentos se vinculan a esta fila: tiene que existir antes
+
+    # Se decide qué ingresos cuentan en la misma transacción: si el intento elegido no es válido se deshace todo
+    try:
+        resultado = aplicar_decision(db, reserva.id, payload.decision, payload.intento_id, resolucion_id)
+    except IntentoInvalidoError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
 
     # El estado y la auditoría se guardan juntos: o quedan los dos o ninguno
     try:
