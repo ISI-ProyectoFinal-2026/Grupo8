@@ -336,6 +336,7 @@ Todos son solo para `ADMIN`: sin token devuelven 401 y con otro rol, 403. Las ho
 * **Parámetros Query:** `desde` y `hasta` (AAAA-MM-DD, días de Buenos Aires, ambos incluidos). Sin fechas, hoy; con una sola, ese día. Máximo 92 días; un rango invertido o más largo devuelve 422. `skip` (desde 0) y `limit` (1 a 100, 20 por defecto).
 * **Qué no incluye:** los QR rechazados por clonación (quedan en `conflictos_sincronizacion`) ni los ingresos offline que todavía no se sincronizaron.
 * **Campos:** `fecha_hora_ingreso` en UTC; `reserva_id` es `null` en los ingresos manuales; `tipo_cliente` es `socio` o `visitante`; `tipo_ingreso` es `web` (QR) o `manual`; `forma_pago` es `efectivo`, `transferencia` o `null` (en los ingresos con QR); `socio_no_valido` es el texto con los DNI de socios que no validaron al sincronizar (Issue 29.5) o `null`.
+* **Detalle de cada fila (Issue 30.6):** además trae `titular` (el de la reserva en un ingreso web; el nombre que cargó el guardia en uno manual, o `null` en los manuales anteriores al registro del nombre), `dni` (el del guardia en un manual; el `dni_titular` de la reserva en un web, si lo guardó), `tipo_reserva` (nombre del tipo de la reserva: `null` en los manuales y en las reservas anteriores a los tipos), `monto_cobrado`, `dispositivo_id` y `admitido`. `monto_cobrado` es lo que cobró el guardia en un ingreso manual; en uno web es lo que Mercado Pago cobró de la reserva (pagos aprobados menos lo devuelto, el mismo criterio que `GET /api/v1/admin/cobros`), o `null` si no hay cobro registrado. Si una reserva tiene varios ingresos, cada fila muestra el mismo monto: es el de la reserva. `admitido` es `false` cuando un administrador resolvió un incidente de QR duplicado sin admitir ese ingreso (Issue 30.4): sigue en el historial como registro, pero no cuenta en la ocupación.
 ```json
 {
   "desde": "2026-11-17",
@@ -350,7 +351,13 @@ Todos son solo para `ADMIN`: sin token devuelven 401 y con otro rol, 403. Las ho
       "tipo_cliente": "visitante",
       "tipo_ingreso": "manual",
       "forma_pago": "transferencia",
-      "socio_no_valido": null
+      "socio_no_valido": null,
+      "titular": "Marta Díaz",
+      "dni": "28999111",
+      "tipo_reserva": null,
+      "monto_cobrado": 4500.0,
+      "dispositivo_id": "a1b2c3d4-0000-1111-2222-333344445555",
+      "admitido": true
     }
   ]
 }

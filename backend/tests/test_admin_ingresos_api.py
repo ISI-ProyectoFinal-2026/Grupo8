@@ -15,6 +15,8 @@ from core.tiempo import hoy_negocio
 from main import app
 from models.conflictos import ConflictosSincronizacion
 from models.ingreso_fisico import FormaPagoEnum, IngresoFisico, TipoIngresoEnum
+from models.pago import DEVOLUCION_REALIZADA, Pago
+from models.tipo_reserva import FormaCobroEnum, TipoReserva
 from models.reserva import CondicionPersonaEnum, EstadoReservaEnum, Reserva, ReservaPersona
 from models.user import RoleEnum, User
 
@@ -109,7 +111,8 @@ def _reserva(db: Session, camping_id: str, user_id: Optional[uuid.UUID] = None,
 def _ingreso(db: Session, cuando: datetime, reserva: Optional[Reserva] = None,
              personas: Optional[int] = 1, dni: Optional[str] = None,
              forma_pago: Optional[FormaPagoEnum] = None,
-             socio_no_valido: Optional[str] = None) -> IngresoFisico:
+             socio_no_valido: Optional[str] = None, nombre: Optional[str] = None,
+             monto_cobrado: Optional[float] = None, admitido: bool = True) -> IngresoFisico:
     """Con reserva es un escaneo de QR; sin reserva, un ingreso manual."""
     ingreso = IngresoFisico(
         jti=f"jti-{uuid.uuid4()}",
@@ -122,6 +125,9 @@ def _ingreso(db: Session, cuando: datetime, reserva: Optional[Reserva] = None,
         dni=dni,
         forma_pago=forma_pago,
         socio_no_valido=socio_no_valido,
+        nombre=nombre,
+        monto_cobrado=monto_cobrado,
+        admitido=admitido,
     )
     db.add(ingreso)
     db.flush()
@@ -307,3 +313,129 @@ def test_un_qr_rechazado_por_clonacion_no_aparece(db_aislada, admin, camping_de_
     # El ingreso original sí entró al camping, así que se sigue viendo; el clon no
     assert respuesta.json()["total"] == 1
     assert _ids(respuesta) == [str(aceptado.id)]
+
+
+# ---------- Detalle de cada fila (30.6) ----------
+
+def _tipo_reserva(db: Session, nombre: str) -> TipoReserva:
+    tipo = TipoReserva(
+        nombre=f"{nombre} {uuid.uuid4()}", precio=1000, forma_cobro=FormaCobroEnum.POR_PERSONA, max_personas=10,
+    )
+    db.add(tipo)
+    db.flush()
+    return tipo
+
+
+def _pago(db: Session, reserva: Reserva, monto: float, estado: str = "approved",
+          devuelto: Optional[float] = None) -> Pago:
+    pago = Pago(
+        reserva_id=reserva.id, mp_payment_id=f"mp-{uuid.uuid4()}", estado=estado, monto=monto,
+        respuesta_mp={}, monto_devuelto=devuelto,
+        devolucion_estado=DEVOLUCION_REALIZADA if devuelto is not None else None,
+    )
+    db.add(pago)
+    db.flush()
+    return pago
+
+
+def _fila_de(respuesta, ingreso: IngresoFisico) -> dict:
+    assert respuesta.status_code == 200, respuesta.text
+    return next(i for i in respuesta.json()["items"] if i["id"] == str(ingreso.id))
+
+
+def _hoy_12() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def test_un_ingreso_web_muestra_titular_tipo_de_reserva_personas_y_lo_cobrado(db_aislada, admin, camping_de_prueba):
+    reserva = _reserva(db_aislada, camping_de_prueba)
+    tipo = _tipo_reserva(db_aislada, "Carpa")
+    reserva.tipo_reserva_id = tipo.id
+    reserva.dni_titular = "30111222"
+    _pago(db_aislada, reserva, 8000)
+    _pago(db_aislada, reserva, 2500)
+    ingreso = _ingreso(db_aislada, _hoy_12(), reserva=reserva, personas=2)
+
+    fila = _fila_de(client.get(URL, headers=admin), ingreso)
+
+    assert fila["titular"] == "Titular Historial"
+    assert fila["personas"] == 2
+    assert fila["tipo_reserva"] == tipo.nombre
+    assert fila["monto_cobrado"] == 10500.0
+    assert fila["dni"] == "30111222"
+    assert fila["dispositivo_id"] == "dispositivo-test"
+    assert fila["admitido"] is True
+
+
+def test_lo_cobrado_de_un_ingreso_web_no_cuenta_pagos_no_aprobados_y_resta_lo_devuelto(db_aislada, admin, camping_de_prueba):
+    reserva = _reserva(db_aislada, camping_de_prueba)
+    _pago(db_aislada, reserva, 9000, devuelto=3000)
+    _pago(db_aislada, reserva, 5000, estado="rejected")
+    _pago(db_aislada, reserva, 700, estado="pending")
+    ingreso = _ingreso(db_aislada, _hoy_12(), reserva=reserva)
+
+    assert _fila_de(client.get(URL, headers=admin), ingreso)["monto_cobrado"] == 6000.0
+
+
+def test_un_ingreso_web_sin_pagos_ni_tipo_no_inventa_datos(db_aislada, admin, camping_de_prueba):
+    reserva = _reserva(db_aislada, camping_de_prueba)
+    ingreso = _ingreso(db_aislada, _hoy_12(), reserva=reserva)
+
+    fila = _fila_de(client.get(URL, headers=admin), ingreso)
+
+    assert fila["monto_cobrado"] is None
+    assert fila["tipo_reserva"] is None
+    assert fila["titular"] == "Titular Historial"
+
+
+def test_los_pagos_de_otra_reserva_no_se_suman(db_aislada, admin, camping_de_prueba):
+    propia = _reserva(db_aislada, camping_de_prueba)
+    ajena = _reserva(db_aislada, camping_de_prueba)
+    _pago(db_aislada, ajena, 4000)
+    ingreso = _ingreso(db_aislada, _hoy_12(), reserva=propia)
+
+    assert _fila_de(client.get(URL, headers=admin), ingreso)["monto_cobrado"] is None
+
+
+def test_un_ingreso_manual_muestra_nombre_dni_forma_de_pago_y_monto(db_aislada, admin):
+    ingreso = _ingreso(
+        db_aislada, _hoy_12(), personas=3, dni="28999111", forma_pago=FormaPagoEnum.TRANSFERENCIA,
+        nombre="Marta Díaz", monto_cobrado=4500,
+    )
+
+    fila = _fila_de(client.get(URL, headers=admin), ingreso)
+
+    assert fila["titular"] == "Marta Díaz"
+    assert fila["dni"] == "28999111"
+    assert fila["personas"] == 3
+    assert fila["forma_pago"] == "transferencia"
+    assert fila["monto_cobrado"] == 4500.0
+    assert fila["tipo_reserva"] is None and fila["reserva_id"] is None
+
+
+def test_un_ingreso_manual_sin_nombre_ni_monto_deja_esos_campos_vacios(db_aislada, admin):
+    ingreso = _ingreso(db_aislada, _hoy_12())
+
+    fila = _fila_de(client.get(URL, headers=admin), ingreso)
+
+    assert fila["titular"] is None and fila["monto_cobrado"] is None and fila["dni"] is None
+
+
+def test_un_ingreso_que_el_administrador_no_admitio_se_marca_en_el_historial(db_aislada, admin, camping_de_prueba):
+    reserva = _reserva(db_aislada, camping_de_prueba)
+    ingreso = _ingreso(db_aislada, _hoy_12(), reserva=reserva, admitido=False)
+
+    assert _fila_de(client.get(URL, headers=admin), ingreso)["admitido"] is False
+
+
+def test_el_detalle_no_cambia_el_total_ni_el_orden_con_varios_ingresos_de_la_misma_reserva(db_aislada, admin, camping_de_prueba):
+    reserva = _reserva(db_aislada, camping_de_prueba)
+    _pago(db_aislada, reserva, 1000)
+    primero = _ingreso(db_aislada, _hoy_12() - timedelta(minutes=5), reserva=reserva)
+    segundo = _ingreso(db_aislada, _hoy_12(), reserva=reserva)
+
+    respuesta = client.get(URL, headers=admin)
+
+    assert respuesta.json()["total"] == 2
+    assert _ids(respuesta) == [str(segundo.id), str(primero.id)]
+    assert [i["monto_cobrado"] for i in respuesta.json()["items"]] == [1000.0, 1000.0]

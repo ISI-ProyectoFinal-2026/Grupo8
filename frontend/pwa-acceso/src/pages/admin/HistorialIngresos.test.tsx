@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,6 +22,12 @@ import HistorialIngresos, { AVISO_SINCRONIZACION } from './HistorialIngresos';
 vi.mock('@/context/AuthContext', () => ({
   AUTH_EXPIRED_EVENT: 'auth:expired',
   useAuth: () => ({ token: 'token-admin' }),
+}));
+
+// El detalle completo de la reserva tiene su propio pedido y sus propias pruebas
+vi.mock('@/components/admin/DetalleReserva', () => ({
+  default: ({ reservaId }: { reservaId: string | null }) =>
+    reservaId ? <div role="dialog" aria-label="Reserva completa">{reservaId}</div> : null,
 }));
 
 // Se simula el pedido; las clases y los mensajes son los reales
@@ -39,6 +46,12 @@ const ingreso = (cambios: Partial<IngresoAdmin> = {}): IngresoAdmin => ({
   tipo_ingreso: 'web',
   forma_pago: null,
   socio_no_valido: null,
+  titular: 'Ana Pérez',
+  dni: null,
+  tipo_reserva: 'Carpa',
+  monto_cobrado: 12000,
+  dispositivo_id: 'aaaaaaaa-1111-2222',
+  admitido: true,
   ...cambios,
 });
 
@@ -108,7 +121,7 @@ describe('Historial de ingresos del panel (26.6)', () => {
     );
   });
 
-  it('cada fila tiene hora (en Buenos Aires), reserva o "Manual", pax, cliente, tipo de ingreso y forma de pago', async () => {
+  it('cada fila tiene hora (en Buenos Aires), reserva o "Manual", titular, pax, tipo de reserva, monto, cliente, tipo de ingreso y forma de pago (30.6)', async () => {
     vi.mocked(obtenerHistorialIngresos).mockResolvedValue(
       respuesta([
         ingreso(),
@@ -119,6 +132,9 @@ describe('Historial de ingresos del panel (26.6)', () => {
           tipo_cliente: 'visitante',
           tipo_ingreso: 'manual',
           forma_pago: 'transferencia',
+          titular: 'Marta Díaz',
+          tipo_reserva: null,
+          monto_cobrado: 4500,
         }),
       ])
     );
@@ -131,7 +147,7 @@ describe('Historial de ingresos del panel (26.6)', () => {
       within(qr)
         .getAllByRole('cell')
         .map((c) => c.textContent)
-    ).toEqual(['#7c9e6679', '3', 'Socio', 'Web', '—']);
+    ).toEqual(['#7c9e6679', 'Ana Pérez', '3', 'Carpa', '$12.000', 'Socio', 'Web', '—', 'Ver detalle']);
     expect(within(qr).getByRole('rowheader').textContent).toBe('00:30');
     expect(qr.querySelector('time')?.getAttribute('datetime')).toBe(
       '2026-11-17T03:30:00Z'
@@ -143,7 +159,7 @@ describe('Historial de ingresos del panel (26.6)', () => {
       within(manual)
         .getAllByRole('cell')
         .map((c) => c.textContent)
-    ).toEqual(['Manual', '1', 'Visitante', 'Manual', 'Transferencia']);
+    ).toEqual(['Manual', 'Marta Díaz', '1', '—', '$4.500', 'Visitante', 'Manual', 'Transferencia', 'Ver detalle']);
 
     // No hay columna de estado de sincronización: el servidor solo conoce lo que ya llegó
     expect(within(tabla).queryByText(/sincroniz|pendiente/i)).toBeNull();
@@ -263,5 +279,148 @@ describe('Historial de ingresos del panel (26.6)', () => {
     expect(
       vi.mocked(obtenerHistorialIngresos).mock.calls.at(-1)?.[1]
     ).toMatchObject({ pagina: 1 });
+  });
+});
+
+describe('Detalle de cada ingreso (30.6)', () => {
+  beforeEach(() => {
+    vi.mocked(obtenerHistorialIngresos).mockReset();
+  });
+  afterEach(() => cleanup());
+
+  const MANUAL = ingreso({
+    reserva_id: null,
+    tipo_ingreso: 'manual',
+    tipo_cliente: 'visitante',
+    forma_pago: 'efectivo',
+    titular: 'Marta Díaz',
+    dni: '28999111',
+    tipo_reserva: null,
+    monto_cobrado: 4500,
+    personas: 3,
+    fecha_hora_ingreso: '2026-11-17T15:10:00Z',
+  });
+
+  const abrirTabla = async (items = [ingreso(), MANUAL]) => {
+    vi.mocked(obtenerHistorialIngresos).mockResolvedValue(respuesta(items));
+    render(<HistorialIngresos />);
+    await screen.findByRole('table');
+  };
+
+  it('cada fila tiene su propio botón "Ver detalle" con el nombre y la hora en el nombre accesible', async () => {
+    await abrirTabla();
+
+    expect(screen.getAllByRole('button', { name: /^Ver detalle/ })).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Ver detalle del ingreso de Marta Díaz de las 12:10' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Ver detalle del ingreso de Ana Pérez de las 00:30' })).toBeTruthy();
+  });
+
+  it('el detalle de un ingreso manual muestra nombre, DNI, personas, forma de pago y monto', async () => {
+    await abrirTabla();
+
+    fireEvent.click(screen.getByRole('button', { name: /Ver detalle del ingreso de Marta Díaz/ }));
+
+    const dialogo = await screen.findByRole('dialog', { name: 'Ingreso de Marta Díaz' });
+    const texto = dialogo.textContent ?? '';
+    expect(texto).toMatch(/Ingreso manual, sin reserva/);
+    expect(texto).toMatch(/TitularMarta Díaz/);
+    expect(texto).toMatch(/DNI28999111/);
+    expect(texto).toMatch(/Personas3/);
+    expect(texto).toMatch(/Forma de pagoEfectivo/);
+    expect(texto).toMatch(/Monto cobrado\$4\.500/);
+    expect(texto).toMatch(/No tiene \(ingreso manual\)/);
+    // Un ingreso manual no tiene reserva que abrir
+    expect(within(dialogo).queryByRole('button', { name: 'Ver reserva completa' })).toBeNull();
+  });
+
+  it('el detalle de un ingreso web muestra titular, tipo de reserva, personas y lo cobrado', async () => {
+    await abrirTabla();
+
+    fireEvent.click(screen.getByRole('button', { name: /Ver detalle del ingreso de Ana Pérez/ }));
+
+    const texto = (await screen.findByRole('dialog', { name: 'Ingreso de Ana Pérez' })).textContent ?? '';
+    expect(texto).toMatch(/Reserva #7c9e6679/);
+    expect(texto).toMatch(/Tipo de reservaCarpa/);
+    expect(texto).toMatch(/Personas3/);
+    expect(texto).toMatch(/Monto cobrado\$12\.000/);
+    expect(texto).toMatch(/Medio de cobroMercado Pago/);
+    expect(texto).toMatch(/Registrado enDispositivo aaaaaaaa/);
+    expect(texto).toMatch(/Escaneado el17\/11\/2026,? 00:30/);
+  });
+
+  it('sin nombre, sin tipo y sin cobro lo dice en vez de dejar el dato vacío', async () => {
+    await abrirTabla([
+      ingreso({ titular: null, tipo_reserva: null, monto_cobrado: null }),
+      { ...MANUAL, titular: null, dni: null, monto_cobrado: null, forma_pago: null },
+    ]);
+
+    expect(screen.getAllByText('Sin nombre')).toHaveLength(2);
+    fireEvent.click(screen.getAllByRole('button', { name: /Ver detalle del ingreso de persona sin nombre/ })[0]);
+
+    const texto = (await screen.findByRole('dialog')).textContent ?? '';
+    expect(texto).toMatch(/Sin nombre registrado/);
+    expect(texto).toMatch(/Tipo de reservaSin tipo/);
+    expect(texto).toMatch(/Sin cobro registrado/);
+  });
+
+  it('un ingreso que el administrador no admitió lo avisa en la fila y en el detalle', async () => {
+    await abrirTabla([ingreso({ admitido: false })]);
+
+    expect(within(screen.getByRole('table')).getByText('No admitido')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Ver detalle/ }));
+
+    expect((await screen.findByRole('note')).textContent).toMatch(/no cuenta en la\s+ocupación/);
+  });
+
+  it('un ingreso admitido no muestra el aviso de "No admitido"', async () => {
+    await abrirTabla();
+
+    expect(within(screen.getByRole('table')).queryByText('No admitido')).toBeNull();
+    fireEvent.click(screen.getAllByRole('button', { name: /Ver detalle/ })[0]);
+    await screen.findByRole('dialog');
+    expect(screen.queryByRole('note')).toBeNull();
+  });
+
+  it('muestra el socio no válido en el detalle', async () => {
+    await abrirTabla([{ ...MANUAL, socio_no_valido: 'DNI 30111222: cuota vencida' }]);
+
+    fireEvent.click(screen.getByRole('button', { name: /Ver detalle/ }));
+
+    expect((await screen.findByRole('dialog')).textContent).toMatch(/Socio no válido: DNI 30111222: cuota vencida/);
+  });
+
+  it('"Cerrar" cierra el detalle y devuelve el foco al botón de la fila', async () => {
+    await abrirTabla();
+    const boton = screen.getByRole('button', { name: /Ver detalle del ingreso de Marta Díaz/ });
+    boton.focus();
+    fireEvent.click(boton);
+    const dialogo = await screen.findByRole('dialog');
+
+    fireEvent.click(within(dialogo).getByRole('button', { name: 'Cerrar' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(boton));
+  });
+
+  it('con Escape también se cierra el detalle', async () => {
+    await abrirTabla();
+    fireEvent.click(screen.getAllByRole('button', { name: /Ver detalle/ })[0]);
+    const dialogo = await screen.findByRole('dialog');
+
+    fireEvent.keyDown(dialogo, { key: 'Escape' });
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('"Ver reserva completa" cierra el detalle y abre la reserva del ingreso web', async () => {
+    await abrirTabla();
+    fireEvent.click(screen.getByRole('button', { name: /Ver detalle del ingreso de Ana Pérez/ }));
+    await screen.findByRole('dialog', { name: 'Ingreso de Ana Pérez' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ver reserva completa' }));
+
+    const reserva = await screen.findByRole('dialog', { name: 'Reserva completa' });
+    expect(reserva.textContent).toBe('7c9e6679-7425-40de-944b-e07fc1f90ae7');
+    expect(screen.queryByRole('dialog', { name: 'Ingreso de Ana Pérez' })).toBeNull();
   });
 });

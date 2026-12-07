@@ -1,11 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Info } from 'lucide-react';
+import DetalleIngreso from '@/components/admin/DetalleIngreso';
+import DetalleReserva from '@/components/admin/DetalleReserva';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { AUTH_EXPIRED_EVENT, useAuth } from '@/context/AuthContext';
 import { hoyEnArgentina, validarRango } from '@/lib/cobros';
+import { formatearMonto } from '@/lib/cotizacion';
 import { formatearFecha } from '@/lib/fechas';
 import {
   ETIQUETA_TIPO_CLIENTE,
@@ -19,6 +22,7 @@ import {
   obtenerHistorialIngresos,
   type ConsultaIngresos,
   type FormaPagoIngreso,
+  type IngresoAdmin,
   type IngresosPaginados,
   type TipoIngreso,
 } from '@/services/ingresosAdminService';
@@ -79,6 +83,9 @@ export default function HistorialIngresos() {
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [errorRango, setErrorRango] = useState<string | null>(null);
+  // Detalle de una fila (30.6) y, desde ahí, el de la reserva completa
+  const [detalle, setDetalle] = useState<IngresoAdmin | null>(null);
+  const [reservaAbierta, setReservaAbierta] = useState<string | null>(null);
 
   useEffect(() => {
     const control = new AbortController();
@@ -203,7 +210,7 @@ export default function HistorialIngresos() {
                 : `No hubo ingresos entre el ${formatearFecha(datos.desde)} y el ${formatearFecha(datos.hasta)}.`}
             </p>
           ) : datos ? (
-            <TablaIngresos datos={datos} />
+            <TablaIngresos datos={datos} onVerDetalle={setDetalle} />
           ) : null}
         </CardContent>
       </Card>
@@ -239,11 +246,27 @@ export default function HistorialIngresos() {
           </div>
         </nav>
       )}
+
+      <DetalleIngreso
+        ingreso={detalle}
+        onCerrar={() => setDetalle(null)}
+        onVerReserva={(reservaId) => {
+          setDetalle(null);
+          setReservaAbierta(reservaId);
+        }}
+      />
+      <DetalleReserva reservaId={reservaAbierta} onCerrar={() => setReservaAbierta(null)} />
     </div>
   );
 }
 
-function TablaIngresos({ datos }: { datos: IngresosPaginados }) {
+function TablaIngresos({
+  datos,
+  onVerDetalle,
+}: {
+  datos: IngresosPaginados;
+  onVerDetalle: (ingreso: IngresoAdmin) => void;
+}) {
   // Si se consultó más de un día, la hora sola no alcanza para ubicar el ingreso
   const formato = datos.desde === datos.hasta ? SOLO_HORA : FECHA_Y_HORA;
 
@@ -261,8 +284,17 @@ function TablaIngresos({ datos }: { datos: IngresosPaginados }) {
             <th scope="col" className="px-4 py-3 font-medium">
               Reserva
             </th>
+            <th scope="col" className="px-4 py-3 font-medium">
+              Titular
+            </th>
             <th scope="col" className="px-4 py-3 text-right font-medium">
               Pax
+            </th>
+            <th scope="col" className="px-4 py-3 font-medium">
+              Tipo de reserva
+            </th>
+            <th scope="col" className="px-4 py-3 text-right font-medium">
+              Monto cobrado
             </th>
             <th scope="col" className="px-4 py-3 font-medium">
               Cliente
@@ -272,6 +304,9 @@ function TablaIngresos({ datos }: { datos: IngresosPaginados }) {
             </th>
             <th scope="col" className="px-4 py-3 font-medium">
               Forma de pago
+            </th>
+            <th scope="col" className="px-4 py-3 font-medium">
+              Detalle
             </th>
           </tr>
         </thead>
@@ -293,12 +328,24 @@ function TablaIngresos({ datos }: { datos: IngresosPaginados }) {
                   <span className="font-sans text-sm">Manual</span>
                 )}
               </td>
+              <td className="px-4 py-3">{ingreso.titular ?? 'Sin nombre'}</td>
               <td className="px-4 py-3 text-right">{ingreso.personas}</td>
+              {/* Los ingresos manuales no tienen reserva, así que no tienen tipo */}
+              <td className="px-4 py-3">
+                {ingreso.reserva_id ? (ingreso.tipo_reserva ?? 'Sin tipo') : '—'}
+              </td>
+              <td className="px-4 py-3 text-right">
+                {ingreso.monto_cobrado !== null ? formatearMonto(ingreso.monto_cobrado) : '—'}
+              </td>
               <td className="px-4 py-3">
                 {ETIQUETA_TIPO_CLIENTE[ingreso.tipo_cliente]}
               </td>
               <td className="px-4 py-3">
                 {ETIQUETA_TIPO_INGRESO[ingreso.tipo_ingreso]}
+                {/* No admitido: queda en el historial como registro, pero no cuenta en la ocupación */}
+                {!ingreso.admitido && (
+                  <p className="mt-1 text-sm font-medium text-amber-800">No admitido</p>
+                )}
                 {/* Texto y no solo color: el guardia marcó como socio a alguien que no lo era */}
                 {ingreso.socio_no_valido && (
                   <p className="mt-1 text-sm font-medium text-amber-800">
@@ -311,6 +358,16 @@ function TablaIngresos({ datos }: { datos: IngresosPaginados }) {
                 {ingreso.forma_pago
                   ? ETIQUETA_FORMA_PAGO[ingreso.forma_pago]
                   : '—'}
+              </td>
+              <td className="px-4 py-3">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onVerDetalle(ingreso)}
+                  aria-label={`Ver detalle del ingreso de ${ingreso.titular ?? 'persona sin nombre'} de las ${formato.format(new Date(ingreso.fecha_hora_ingreso))}`}
+                >
+                  Ver detalle
+                </Button>
               </td>
             </tr>
           ))}
