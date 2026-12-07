@@ -1,11 +1,22 @@
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 const BASE = `${API_URL}/api/v1/admin/alertas`;
 
+/** Un escaneo del QR de la reserva: el ingreso aceptado o un intento rechazado por clonado. */
+export interface IntentoIngreso {
+  tipo: 'aceptado' | 'rechazado';
+  /** Hora real del escaneo en la PWA (ISO con zona), no la de sincronización. */
+  fecha_escaneo: string | null;
+  /** PWA que lo escaneó; null en los ingresos anteriores a que se guardara el dispositivo. */
+  dispositivo_id: string | null;
+}
+
 export interface AlertaClonacion {
   reserva_id: string;
   titular: string;
   fecha_ingreso: string; // YYYY-MM-DD
   fecha_alerta_clonacion: string | null; // ISO con zona
+  /** Escaneos de la reserva, ordenados por hora de escaneo (el más antiguo primero). */
+  intentos: IntentoIngreso[];
 }
 
 export interface ResolucionAlerta {

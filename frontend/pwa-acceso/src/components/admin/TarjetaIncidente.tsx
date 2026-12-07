@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { mensajeDeError, type AlertaClonacion } from '@/services/alertasService';
+import { mensajeDeError, type AlertaClonacion, type IntentoIngreso } from '@/services/alertasService';
+import { ZONA_NEGOCIO } from '@/utils/vigenciaQR';
 
 interface Props {
   alerta: AlertaClonacion;
@@ -8,6 +9,29 @@ interface Props {
 
 const formatearFechaHora = (iso: string | null): string =>
   iso ? new Date(iso).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' }) : 'sin fecha registrada';
+
+// La hora de cada escaneo va con segundos y siempre en Buenos Aires y en 24 h: los intentos de un
+// clon suelen estar a pocos minutos y el administrador puede abrir el panel desde otra zona
+const FORMATO_ESCANEO = new Intl.DateTimeFormat('es-AR', {
+  timeZone: ZONA_NEGOCIO,
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
+
+// El tipo se lee en texto, no solo por el orden o el color
+const ETIQUETA_INTENTO: Record<IntentoIngreso['tipo'], string> = {
+  aceptado: 'Ingreso aceptado',
+  rechazado: 'Intento rechazado',
+};
+
+// El identificador completo es largo: alcanza con el principio para distinguir un celular de otro
+const nombreDeDispositivo = (id: string | null): string =>
+  id ? `Dispositivo ${id.slice(0, 8)}` : 'Dispositivo desconocido';
 
 // La fecha de ingreso viene sin hora: se da vuelta el texto y no se pasa por Date, para que la zona horaria no la corra un día
 const formatearFecha = (iso: string): string => iso.split('-').reverse().join('/');
@@ -19,6 +43,7 @@ export function TarjetaIncidente({ alerta, onResolver }: Props) {
   const [error, setError] = useState<string | null>(null);
   const idNota = `nota-${alerta.reserva_id}`;
   const idTitulo = `incidente-${alerta.reserva_id}`;
+  const idIntentos = `intentos-${alerta.reserva_id}`;
 
   // "Resolver incidente" se reemplaza por la confirmación: el foco pasa a la nota y, si se
   // cancela, vuelve al botón (27.3). Si se resuelve, la tarjeta sale y Alertas enfoca el aviso
@@ -66,6 +91,34 @@ export function TarjetaIncidente({ alerta, onResolver }: Props) {
       </p>
       <p style={{ margin: '4px 0 0', fontSize: 14 }}>
         {`Detectado el ${formatearFechaHora(alerta.fecha_alerta_clonacion)}`}
+      </p>
+
+      <p id={idIntentos} style={{ margin: '12px 0 4px', fontSize: 14, fontWeight: 'bold' }}>
+        Escaneos de este QR, por hora de escaneo
+      </p>
+      {alerta.intentos.length === 0 ? (
+        <p style={{ margin: 0, fontSize: 14 }}>No hay escaneos registrados para esta reserva.</p>
+      ) : (
+        <ol aria-labelledby={idIntentos} style={{ margin: 0, paddingLeft: 20, fontSize: 14 }}>
+          {alerta.intentos.map((intento, indice) => (
+            <li key={`${intento.tipo}-${intento.fecha_escaneo ?? 'sin-hora'}-${indice}`}>
+              <strong>{ETIQUETA_INTENTO[intento.tipo]}</strong>
+              {' · '}
+              {intento.fecha_escaneo ? (
+                <time dateTime={intento.fecha_escaneo}>
+                  {FORMATO_ESCANEO.format(new Date(intento.fecha_escaneo))}
+                </time>
+              ) : (
+                'sin hora registrada'
+              )}
+              {' · '}
+              {nombreDeDispositivo(intento.dispositivo_id)}
+            </li>
+          ))}
+        </ol>
+      )}
+      <p style={{ margin: '4px 0 0', fontSize: 12, color: '#52525b' }}>
+        La hora es la del escaneo en la app del guardia (hora de Buenos Aires), no la de sincronización.
       </p>
 
       {!confirmando ? (
