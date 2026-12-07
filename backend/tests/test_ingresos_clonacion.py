@@ -17,6 +17,7 @@ from models.ingreso_fisico import IngresoFisico
 from models.reserva import EstadoPagoEnum, EstadoReservaEnum, Reserva
 from models.resolucion_alerta import ResolucionAlerta
 from models.user import RoleEnum, User
+from services.ocupacion_service import personas_dentro
 from services.payment_service import payment_service
 from datetime import date, datetime, timedelta, timezone
 from sqlalchemy import inspect
@@ -530,12 +531,14 @@ def _crear_alerta(tokens: Dict[str, str], reserva_id: str, dispositivo_clon: str
     _sincronizar(tokens, [_item_qr(reserva_id, jti, dispositivo_clon)])
 
 
-def _resolver(reserva_id: str, token: str, nota: Optional[str] = None):
-    return client.post(
-        f"{URL_ALERTAS}/{reserva_id}/resolver",
-        json={"nota": nota},
-        headers=_headers(token),
-    )
+def _resolver(
+    reserva_id: str, token: str, nota: Optional[str] = None,
+    decision: str = "ninguno", intento_id: Optional[str] = None,
+):
+    cuerpo: Dict[str, object] = {"decision": decision, "nota": nota}
+    if intento_id is not None:
+        cuerpo["intento_id"] = intento_id
+    return client.post(f"{URL_ALERTAS}/{reserva_id}/resolver", json=cuerpo, headers=_headers(token))
 
 
 def _leer_reserva(reserva_id: str) -> Tuple[EstadoReservaEnum, Optional[EstadoReservaEnum], Optional[datetime]]:
@@ -659,6 +662,266 @@ def test_una_reserva_resuelta_puede_volver_a_entrar_en_alerta_y_el_historial_se_
     assert fecha is not None  # fecha nueva, la del segundo incidente
     assert _resolver(reserva_id, tokens["ADMIN"]).status_code == 200
     assert len(_resoluciones(reserva_id)) == 2
+
+
+# ---------- Decidir a quién se admite (30.4) ----------
+
+def _item_con_personas(
+    reserva_id: str, jti: str, dispositivo: str, hace_minutos: int, personas: int,
+) -> Dict[str, object]:
+    item = _item_escaneado(reserva_id, jti, dispositivo, hace_minutos)
+    item["cantidad_personas"] = personas
+    return item
+
+
+def _ocupacion() -> int:
+    db = SessionLocal()
+    try:
+        return personas_dentro(db)
+    finally:
+        db.close()
+
+
+def _incidente(tokens: Dict[str, str], reserva_id: str, personas_original: int = 2, personas_clon: int = 3):
+    """Un ingreso aceptado (2 personas) y un clon (3 personas). Devuelve los ids de cada intento."""
+    jti = str(uuid.uuid4())
+    _sincronizar(tokens, [_item_con_personas(reserva_id, jti, "dispositivo-A", 60, personas_original)])
+    _sincronizar(tokens, [_item_con_personas(reserva_id, jti, "dispositivo-B", 50, personas_clon)])
+    intentos = _alerta_de(tokens, reserva_id)["intentos"]
+    por_tipo = {i["tipo"]: i for i in intentos}
+    return por_tipo["aceptado"], por_tipo["rechazado"]
+
+
+def _ingresos_de(reserva_id: str) -> List[IngresoFisico]:
+    db = SessionLocal()
+    try:
+        return db.query(IngresoFisico).filter(
+            IngresoFisico.reserva_id == uuid.UUID(reserva_id)
+        ).order_by(IngresoFisico.fecha_hora_ingreso).all()
+    finally:
+        db.close()
+
+
+def test_el_conflicto_guarda_cuantas_personas_declaraba_el_clon(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    _incidente(tokens, reserva_id, personas_clon=3)
+
+    assert [c.cantidad_personas for c in _conflictos(reserva_id)] == [3]
+    assert [c.admitido for c in _conflictos(reserva_id)] == [None]
+
+
+def test_el_listado_trae_el_id_las_personas_y_si_ya_fue_admitido_cada_intento(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    aceptado, rechazado = _incidente(tokens, reserva_id)
+
+    assert uuid.UUID(aceptado["id"]) != uuid.UUID(rechazado["id"])
+    assert (aceptado["personas"], aceptado["admitido"]) == (2, True)
+    assert (rechazado["personas"], rechazado["admitido"]) == (3, None)
+
+
+def test_admitir_ambos_suma_las_personas_de_los_dos_ingresos(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    _incidente(tokens, reserva_id)  # el original ya suma 2; el clon (3) todavía no
+    antes = _ocupacion()
+
+    response = _resolver(reserva_id, tokens["ADMIN"], decision="ambos")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["decision"] == "ambos"
+    assert response.json()["personas_admitidas"] == 5
+    assert _ocupacion() == antes + 3
+    ingresos = _ingresos_de(reserva_id)
+    assert [i.personas for i in ingresos] == [2, 3]
+    assert all(i.admitido for i in ingresos)
+    # El ingreso nuevo conserva la hora y el dispositivo del escaneo clonado y no repite el jti
+    assert ingresos[1].dispositivo_id == "dispositivo-B"
+    assert ingresos[1].jti is None
+    assert _conflictos(reserva_id)[0].admitido is True
+    assert _conflictos(reserva_id)[0].ingreso_creado_id == ingresos[1].id
+
+
+def test_admitir_solo_el_original_deja_la_ocupacion_como_estaba(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    aceptado, _ = _incidente(tokens, reserva_id)
+    antes = _ocupacion()
+
+    response = _resolver(reserva_id, tokens["ADMIN"], decision="uno", intento_id=aceptado["id"])
+
+    assert response.status_code == 200, response.text
+    assert response.json()["intento_admitido_id"] == aceptado["id"]
+    assert response.json()["personas_admitidas"] == 2
+    assert _ocupacion() == antes
+    assert len(_ingresos_de(reserva_id)) == 1
+    assert _conflictos(reserva_id)[0].admitido is False
+
+
+def test_admitir_solo_el_clon_resta_el_original_y_suma_el_clon(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    _, rechazado = _incidente(tokens, reserva_id, personas_original=2, personas_clon=3)
+    antes = _ocupacion()  # incluye las 2 del original
+
+    response = _resolver(reserva_id, tokens["ADMIN"], decision="uno", intento_id=rechazado["id"])
+
+    assert response.status_code == 200, response.text
+    assert response.json()["personas_admitidas"] == 3
+    assert _ocupacion() == antes - 2 + 3
+    ingresos = _ingresos_de(reserva_id)
+    # El original se conserva como registro, pero ya no cuenta
+    assert [(i.dispositivo_id, i.admitido) for i in ingresos] == [("dispositivo-A", False), ("dispositivo-B", True)]
+
+
+def test_admitir_ninguno_resta_el_ingreso_original_y_conserva_el_registro(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    _incidente(tokens, reserva_id, personas_original=2)
+    antes = _ocupacion()
+
+    response = _resolver(reserva_id, tokens["ADMIN"], decision="ninguno")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["personas_admitidas"] == 0
+    assert _ocupacion() == antes - 2
+    ingresos = _ingresos_de(reserva_id)
+    assert [i.admitido for i in ingresos] == [False]
+    assert _conflictos(reserva_id)[0].admitido is False
+    assert _conflictos(reserva_id)[0].ingreso_creado_id is None
+
+
+def test_la_resolucion_registra_quien_cuando_y_que_decidio(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    aceptado, _ = _incidente(tokens, reserva_id)
+
+    _resolver(reserva_id, tokens["ADMIN"], "Mostró el DNI", decision="uno", intento_id=aceptado["id"])
+
+    fila = _resoluciones(reserva_id)[0]
+    assert fila.resuelto_por_id == _id_de(tokens["ADMIN"])
+    assert fila.fecha_resolucion is not None
+    assert fila.decision.name == "UNO"
+    assert str(fila.intento_admitido_id) == aceptado["id"]
+    assert fila.nota == "Mostró el DNI"
+
+
+def test_con_ambos_o_ninguno_no_se_guarda_un_intento_elegido(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    _incidente(tokens, reserva_id)
+
+    _resolver(reserva_id, tokens["ADMIN"], decision="ambos")
+
+    fila = _resoluciones(reserva_id)[0]
+    assert fila.decision.name == "AMBOS" and fila.intento_admitido_id is None
+
+
+def test_el_incidente_resuelto_muestra_la_decision_en_cada_intento(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    _incidente(tokens, reserva_id)
+    _resolver(reserva_id, tokens["ADMIN"], decision="ambos")
+    # Vuelve a entrar en alerta: el listado conserva el historial con lo que se decidió antes
+    jti = _ingresos_de(reserva_id)[0].jti
+    _sincronizar(tokens, [_item_escaneado(reserva_id, jti, "dispositivo-C", 1)])
+
+    intentos = _alerta_de(tokens, reserva_id)["intentos"]
+
+    assert [(i["dispositivo_id"], i["tipo"], i["admitido"]) for i in intentos] == [
+        ("dispositivo-A", "aceptado", True),
+        ("dispositivo-B", "aceptado", True),  # el clon admitido ahora figura como ingreso
+        ("dispositivo-C", "rechazado", None),
+    ]
+
+
+def test_un_segundo_incidente_no_vuelve_a_decidir_los_intentos_del_primero(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    _incidente(tokens, reserva_id)
+    _resolver(reserva_id, tokens["ADMIN"], decision="ninguno")
+    jti = _ingresos_de(reserva_id)[0].jti
+    _sincronizar(tokens, [_item_con_personas(reserva_id, jti, "dispositivo-C", 1, 4)])
+    antes = _ocupacion()
+
+    # El ingreso del primer incidente ya no cuenta, así que "ambos" solo admite al clon nuevo
+    response = _resolver(reserva_id, tokens["ADMIN"], decision="ambos")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["personas_admitidas"] == 4
+    assert _ocupacion() == antes + 4
+    estados = {c.dispositivo_id: c.admitido for c in _conflictos(reserva_id)}
+    assert estados == {"dispositivo-B": False, "dispositivo-C": True}
+
+
+def test_un_conflicto_viejo_sin_cantidad_se_admite_como_una_persona(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    _incidente(tokens, reserva_id)
+    db = SessionLocal()
+    try:
+        db.query(ConflictosSincronizacion).filter(
+            ConflictosSincronizacion.reserva_id == uuid.UUID(reserva_id)
+        ).update({"cantidad_personas": None})
+        db.commit()
+    finally:
+        db.close()
+
+    response = _resolver(reserva_id, tokens["ADMIN"], decision="ambos")
+
+    assert response.json()["personas_admitidas"] == 3  # 2 del original + 1 del conflicto sin cantidad
+
+
+def test_elegir_uno_sin_decir_cual_devuelve_422_y_no_cambia_nada(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    _incidente(tokens, reserva_id)
+    antes = _ocupacion()
+
+    assert _resolver(reserva_id, tokens["ADMIN"], decision="uno").status_code == 422
+
+    assert _leer_reserva(reserva_id)[0] == EstadoReservaEnum.ALERTA_CLONACION
+    assert _resoluciones(reserva_id) == []
+    assert _ocupacion() == antes
+
+
+def test_enviar_un_intento_con_ambos_o_ninguno_devuelve_422(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    aceptado, _ = _incidente(tokens, reserva_id)
+
+    for decision in ("ambos", "ninguno"):
+        assert _resolver(reserva_id, tokens["ADMIN"], decision=decision, intento_id=aceptado["id"]).status_code == 422
+    assert _resoluciones(reserva_id) == []
+
+
+def test_resolver_sin_decision_devuelve_422(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    _incidente(tokens, reserva_id)
+
+    response = client.post(f"{URL_ALERTAS}/{reserva_id}/resolver", json={}, headers=_headers(tokens["ADMIN"]))
+
+    assert response.status_code == 422
+    assert _leer_reserva(reserva_id)[0] == EstadoReservaEnum.ALERTA_CLONACION
+
+
+def test_elegir_un_intento_de_otra_reserva_devuelve_422_y_no_cambia_nada(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    otra_id = crear_reserva()
+    _incidente(tokens, reserva_id)
+    ajeno, _ = _incidente(tokens, otra_id)
+    antes = _ocupacion()
+
+    response = _resolver(reserva_id, tokens["ADMIN"], decision="uno", intento_id=ajeno["id"])
+
+    assert response.status_code == 422
+    assert _leer_reserva(reserva_id)[0] == EstadoReservaEnum.ALERTA_CLONACION
+    assert [i.admitido for i in _ingresos_de(reserva_id)] == [True]
+    assert _ocupacion() == antes
+
+
+def test_el_reintento_de_un_ingreso_no_admitido_sigue_siendo_reintento(tokens, crear_reserva):
+    reserva_id = crear_reserva()
+    jti = str(uuid.uuid4())
+    _sincronizar(tokens, [_item_escaneado(reserva_id, jti, "dispositivo-A", 60)])
+    _sincronizar(tokens, [_item_escaneado(reserva_id, jti, "dispositivo-B", 50)])
+    _resolver(reserva_id, tokens["ADMIN"], decision="ninguno")
+    antes = _ocupacion()
+
+    # El guardia A reenvía el mismo QR: no abre otro incidente ni vuelve a sumar
+    resultado = _sincronizar(tokens, [_item_escaneado(reserva_id, jti, "dispositivo-A", 60)])
+
+    assert resultado["conflictos"] == 0
+    assert _leer_reserva(reserva_id)[0] == EstadoReservaEnum.CONFIRMADA
+    assert _ocupacion() == antes
 
 
 # ---------- Reglas del modelo (sin base de datos) ----------

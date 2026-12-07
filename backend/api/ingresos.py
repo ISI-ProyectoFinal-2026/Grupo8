@@ -92,6 +92,8 @@ def _registrar_clonacion(db: Session, item: ItemIngreso, reserva_id: UUID) -> No
         dispositivo_id=item.dispositivo_id,
         motivo="QR clonado: mismo jti desde otro dispositivo",
         fecha_registro=item.fecha_escaneo,
+        # Queda sin decidir (admitido NULL) hasta que un administrador resuelva el incidente (30.4)
+        cantidad_personas=item.cantidad_personas,
     ))
     reserva.marcar_alerta_clonacion()
     db.flush()
@@ -140,6 +142,9 @@ def _procesar_item(db: Session, item: ItemIngreso) -> ResultadoItem:
                 dispositivo_id=item.dispositivo_id,
                 motivo="Conflicto por Duplicado",
                 fecha_registro=item.fecha_escaneo,
+                cantidad_personas=item.cantidad_personas,
+                # No pone la reserva en alerta, así que no hay incidente que resolver: nace rechazado
+                admitido=False,
             ))
             db.flush()
             return "conflicto"

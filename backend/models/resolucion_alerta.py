@@ -1,3 +1,4 @@
+import enum
 import uuid
 from datetime import datetime, timezone
 
@@ -6,6 +7,14 @@ from sqlalchemy.dialects.postgresql import UUID
 
 from core.database import Base
 from models.reserva import EstadoReservaEnum
+
+
+class DecisionAlertaEnum(str, enum.Enum):
+    """Qué decidió el administrador sobre los ingresos de un QR duplicado.
+    El valor es el que viaja en la API; en la base se guarda el nombre."""
+    AMBOS = "ambos"
+    UNO = "uno"
+    NINGUNO = "ninguno"
 
 
 class ResolucionAlerta(Base):
@@ -26,3 +35,7 @@ class ResolucionAlerta(Base):
     )
     estado_restaurado = Column(Enum(EstadoReservaEnum), nullable=False)
     nota = Column(String(500), nullable=True)
+    # Qué se decidió (30.4). NULL en las resoluciones anteriores, que solo levantaban la alerta
+    decision = Column(Enum(DecisionAlertaEnum, name="decisionalertaenum"), nullable=True)
+    # Con decision UNO: el intento admitido (id de un ingreso o de un conflicto, tablas distintas: sin FK)
+    intento_admitido_id = Column(UUID(as_uuid=True), nullable=True)

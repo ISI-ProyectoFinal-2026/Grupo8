@@ -3,7 +3,7 @@ import enum
 from datetime import datetime
 from sqlalchemy import (
     Column, Boolean, DateTime, Enum, ForeignKey,
-    Integer, Numeric, String, UniqueConstraint, func,
+    Integer, Numeric, String, UniqueConstraint, func, true,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.ext.hybrid import hybrid_property
@@ -45,6 +45,9 @@ class IngresoFisico(Base):
     socio_no_valido = Column(String(500), nullable=True)
     # Dispositivo (PWA) que registró el ingreso: permite distinguir un reenvío de un QR clonado
     dispositivo_id = Column(String(64), nullable=True)
+    # False cuando el administrador resolvió un incidente de QR clonado sin admitir este ingreso (30.4).
+    # La fila se conserva como registro del escaneo, pero ya no suma a la ocupación
+    admitido = Column(Boolean, nullable=False, default=True, server_default=true())
 
     reserva = relationship("Reserva", back_populates="ingresos")
 

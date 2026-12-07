@@ -6,6 +6,7 @@ import {
   mensajeDeError,
   resolverAlerta,
   type AlertaClonacion,
+  type DatosResolucion,
 } from '@/services/alertasService';
 
 export type EstadoAlertas = 'cargando' | 'error' | 'vacio' | 'listo';
@@ -16,7 +17,7 @@ interface UseAlertas {
   error: string | null;
   actualizando: boolean;
   recargar: () => Promise<void>;
-  resolver: (reservaId: string, nota: string) => Promise<void>;
+  resolver: (reservaId: string, datos: DatosResolucion) => Promise<void>;
 }
 
 export function useAlertas(): UseAlertas {
@@ -52,9 +53,9 @@ export function useAlertas(): UseAlertas {
   }, [recargar]);
 
   const resolver = useCallback(
-    async (reservaId: string, nota: string): Promise<void> => {
+    async (reservaId: string, datos: DatosResolucion): Promise<void> => {
       try {
-        await resolverAlerta(token, reservaId, nota);
+        await resolverAlerta(token, reservaId, datos);
       } catch (e) {
         // Otro administrador ya la resolvió: se actualiza el listado y se avisa desde la pantalla
         if (e instanceof AlertasApiError && e.status === 409) await recargar();

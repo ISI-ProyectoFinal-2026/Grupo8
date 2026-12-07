@@ -30,11 +30,17 @@ def personas_dentro(db: Session) -> int:
     Personas que hay dentro del camping: ingresos aceptados menos egresos.
 
     Cuenta todos los movimientos y no solo los del día, porque hay estadías de varias noches.
-    Los QR clonados no suman porque nunca llegan a ingresos_fisicos (quedan en
-    conflictos_sincronizacion). Los ingresos viejos sin cantidad cuentan como 1.
+    Los QR clonados no suman mientras el incidente está sin resolver: quedan en
+    conflictos_sincronizacion. Al resolverlo, el administrador decide qué ingresos se admiten
+    (30.4): solo suman los admitidos, y un ingreso que dejó de admitirse se conserva sin contar.
+    Los ingresos viejos sin cantidad cuentan como 1.
     El valor puede ir atrasado hasta que los guardias sincronicen sus ingresos offline.
     """
-    ingresadas = db.query(func.coalesce(func.sum(IngresoFisico.personas), 0)).scalar()
+    ingresadas = (
+        db.query(func.coalesce(func.sum(IngresoFisico.personas), 0))
+        .filter(IngresoFisico.admitido.is_(True))
+        .scalar()
+    )
     egresadas = db.query(func.coalesce(func.sum(EgresoFisico.cantidad_personas), 0)).scalar()
     return max(int(ingresadas) - int(egresadas), 0)
 

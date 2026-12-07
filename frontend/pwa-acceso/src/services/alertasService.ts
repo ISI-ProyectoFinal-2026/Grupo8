@@ -3,11 +3,17 @@ const BASE = `${API_URL}/api/v1/admin/alertas`;
 
 /** Un escaneo del QR de la reserva: el ingreso aceptado o un intento rechazado por clonado. */
 export interface IntentoIngreso {
+  /** Id del ingreso o del intento: es lo que se manda para admitir solo uno. */
+  id: string;
   tipo: 'aceptado' | 'rechazado';
   /** Hora real del escaneo en la PWA (ISO con zona), no la de sincronización. */
   fecha_escaneo: string | null;
   /** PWA que lo escaneó; null en los ingresos anteriores a que se guardara el dispositivo. */
   dispositivo_id: string | null;
+  /** Personas que declaraba el escaneo. */
+  personas: number;
+  /** true = cuenta en la ocupación; false = un administrador no lo admitió; null = todavía sin decidir. */
+  admitido: boolean | null;
 }
 
 export interface AlertaClonacion {
@@ -19,12 +25,26 @@ export interface AlertaClonacion {
   intentos: IntentoIngreso[];
 }
 
+/** Qué ingresos del incidente se admiten: todos, solo uno o ninguno. */
+export type DecisionIncidente = 'ambos' | 'uno' | 'ninguno';
+
+export interface DatosResolucion {
+  decision: DecisionIncidente;
+  /** Solo con decision "uno": id del intento que se admite. */
+  intentoId?: string;
+  nota: string;
+}
+
 export interface ResolucionAlerta {
   reserva_id: string;
   estado_restaurado: string;
   resuelto_por_id: string;
   resuelto_por_nombre: string;
   fecha_resolucion: string;
+  decision: DecisionIncidente;
+  intento_admitido_id: string | null;
+  /** Personas que sumaron a la ocupación por lo decidido. */
+  personas_admitidas: number;
 }
 
 export class AlertasApiError extends Error {
@@ -65,12 +85,17 @@ export async function listarAlertas(
 export async function resolverAlerta(
   token: string | null,
   reservaId: string,
-  nota: string
+  datos: DatosResolucion
 ): Promise<ResolucionAlerta> {
+  const nota = datos.nota.trim();
   const response = await fetch(`${BASE}/${encodeURIComponent(reservaId)}/resolver`, {
     method: 'POST',
     headers: cabeceras(token),
-    body: JSON.stringify({ nota: nota.trim() === '' ? null : nota.trim() }),
+    body: JSON.stringify({
+      decision: datos.decision,
+      ...(datos.decision === 'uno' ? { intento_id: datos.intentoId } : {}),
+      nota: nota === '' ? null : nota,
+    }),
   });
   if (!response.ok) throw await leerError(response);
   return (await response.json()) as ResolucionAlerta;

@@ -439,7 +439,7 @@ Códigos: **404** si no existe o no es socio; **409** si choca con el estado act
 
 Las dos rutas exigen rol `ADMIN`.
 
-* **`GET /api/v1/admin/alertas`:** reservas en `ALERTA_CLONACION`, con `reserva_id`, `titular`, `fecha_ingreso`, `fecha_alerta_clonacion` (cuándo se detectó, es la hora de sincronización) e `intentos` (Issue 30.3). Cada intento trae `tipo` (`aceptado` o `rechazado`), `fecha_escaneo` (la hora real del escaneo en la PWA, no la de sincronización) y `dispositivo_id` (`null` en ingresos anteriores a que se guardara el dispositivo). Van ordenados por `fecha_escaneo`, del más antiguo al más nuevo; el aceptado es el primero en llegar al servidor y puede no ser el primero en escanearse. Incluyen todos los intentos guardados de la reserva, también los de incidentes ya resueltos.
+* **`GET /api/v1/admin/alertas`:** reservas en `ALERTA_CLONACION`, con `reserva_id`, `titular`, `fecha_ingreso`, `fecha_alerta_clonacion` (cuándo se detectó, es la hora de sincronización) e `intentos` (Issue 30.3). Cada intento trae `id` (del ingreso o del intento rechazado), `tipo` (`aceptado` o `rechazado`), `personas`, `admitido` (`true` cuenta en la ocupación, `false` un administrador no lo admitió, `null` intento rechazado todavía sin decidir; un intento rechazado que se admitió pasa a figurar como ingreso `aceptado`), `fecha_escaneo` (la hora real del escaneo en la PWA, no la de sincronización) y `dispositivo_id` (`null` en ingresos anteriores a que se guardara el dispositivo). Van ordenados por `fecha_escaneo`, del más antiguo al más nuevo; el aceptado es el primero en llegar al servidor y puede no ser el primero en escanearse. Incluyen todos los intentos guardados de la reserva, también los de incidentes ya resueltos.
 ```json
 { "reserva_id": "…", "titular": "Ana Pérez", "fecha_ingreso": "2026-12-07", "fecha_alerta_clonacion": "2026-12-07T18:30:00+00:00",
   "intentos": [
@@ -447,7 +447,12 @@ Las dos rutas exigen rol `ADMIN`.
     { "tipo": "rechazado", "fecha_escaneo": "2026-12-07T14:20:45+00:00", "dispositivo_id": "9f8e7d6c-…" }
   ] }
 ```
-* **`POST /api/v1/admin/alertas/{reserva_id}/resolver`:** body opcional `{"nota": "..."}` (hasta 500 caracteres). Devuelve la reserva al estado que tenía antes de la alerta, ajustado al pago actual: si estaba pendiente y el pago entró mientras tanto, queda `CONFIRMADA`. Guarda en `resoluciones_alerta` quién resolvió, cuándo y la nota. Responde 404 si la reserva no existe y 409 si ya no está en alerta (por ejemplo, porque otro administrador la resolvió antes).
+* **`POST /api/v1/admin/alertas/{reserva_id}/resolver`:** el administrador decide a quién se admite (Issue 30.4). Body: `{"decision": "ambos" | "uno" | "ninguno", "intento_id": "...", "nota": "..."}`. `decision` es obligatoria. `intento_id` (el `id` de un intento del listado) es obligatorio con `uno` y no se envía con las otras dos; la nota admite hasta 500 caracteres. Qué hace cada decisión:
+  * `ambos`: cada intento rechazado pasa a ser un ingreso real (con la hora y el dispositivo del escaneo, las personas que declaraba y sin `jti`, porque el del QR ya lo tiene el ingreso original). El ingreso que ya estaba sigue contando.
+  * `uno`: solo cuenta el intento elegido (si es un intento rechazado se crea su ingreso); los demás quedan sin admitir.
+  * `ninguno`: nadie cuenta. El ingreso que ya estaba se conserva con `admitido = false` y los intentos quedan rechazados; no se borra nada.
+
+  La ocupación (`GET /api/v1/ocupacion`) suma solo los ingresos con `admitido = true`. Un intento rechazado anterior a esta versión, sin cantidad guardada, se admite como 1 persona. Después devuelve la reserva al estado que tenía antes de la alerta, ajustado al pago actual: si estaba pendiente y el pago entró mientras tanto, queda `CONFIRMADA`. Guarda en `resoluciones_alerta` quién resolvió, cuándo, la decisión (`decision`), el intento admitido con `uno` (`intento_admitido_id`) y la nota. Responde con `decision`, `intento_admitido_id` y `personas_admitidas` (las personas que cuentan por lo decidido en este incidente). Responde 404 si la reserva no existe, 409 si ya no está en alerta (por ejemplo, porque otro administrador la resolvió antes) y 422 si falta la decisión, si `intento_id` no corresponde a la decisión o si el intento no pertenece al incidente. El cambio es atómico: si algo falla no se modifica ni la ocupación ni la reserva.
 
 ## 10. Cancelación y Botón de Arrepentimiento
 
