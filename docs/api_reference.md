@@ -65,7 +65,7 @@ FastAPI utiliza Pydantic para garantizar la serialización y validación estrict
 * **Alta:** `codigo` (2 a 30 caracteres: minúsculas, números y guion bajo, empezando con una letra), `nombre` (2 a 100), `aplica_a`, `porcentaje` (número entre 0 y 100 con hasta 2 decimales), `edad_min` y `edad_max` (enteros entre 0 y 120, solo para `edad`) y `activo` (verdadero por defecto).
 * **Modificación:** Se puede cambiar `nombre`, `porcentaje`, `edad_min`, `edad_max` y `activo`, enviando solo los campos a modificar. El `codigo` y `aplica_a` no se pueden cambiar.
 * **`JWTPayloadSchema` (Contrato Criptográfico QR)**
-* **Campos:** `jti` (UUID del token), `reserva_id` (Entero/UUID), `camping_id` (Entero), `typ` (Clasificación: `socio` o `visitante`), `cantidad_personas` (Entero), `iat` (Issued At), `exp` (Expiration Time) y `dat` (Fecha de la reserva). Este esquema es compartido exactamente con la interfaz `IJwtPayload` de TypeScript.
+* **Campos:** `jti` (UUID del token), `reserva_id` (Entero/UUID), `camping_id` (Entero), `typ` (Clasificación: `socio` o `visitante`), `cantidad_personas` (Entero), `iat` (Issued At), `exp` (Expiration Time), `dat` (día de ingreso de la reserva) y `egr` (día de egreso, obligatorio desde la Issue 28.1; los dos en formato AAAA-MM-DD). Este esquema es compartido exactamente con la interfaz `IJwtPayload` de TypeScript.
 * **Qué significa `typ` en una reserva con socios y visitantes:** El QR es uno solo por reserva, no uno por persona, y `typ` no describe al titular ni a cada acompañante. Hoy se calcula al confirmar el pago a partir de la cuenta que hizo la reserva (`socio` si esa cuenta es socia; `visitante` si no lo es o si la reserva se hizo sin cuenta). Por eso, en una reserva mixta, la cantidad de socios no sale de `typ` sino de las personas de la reserva (`cantidad_socios` en `GET /reservas/mias`). El contrato del Sprint 4 (D4 y §4.4) reemplaza esto por un único `typ: "reserva"` con `cantidad_personas` y `cantidad_socios`; ese cambio de generación del QR y de la PWA no forma parte de la Issue 14.5. Los QR ya emitidos siguen siendo válidos.
 
 
@@ -211,6 +211,7 @@ Un registro inválido va a `errores` (`indice`, `jti`, `motivo`) y no frena el r
 
 Campos de un ingreso `MANUAL`:
 
+* `monto_cobrado`: número (nunca texto con puntos de miles), con hasta 2 decimales; se guarda como `NUMERIC(10, 2)`. La PWA muestra el monto con formato es-AR (`100.000,50`), pero envía `100000.5` (Issue 28.5).
 * `forma_pago`: `EFECTIVO` (por defecto, para las colas de una PWA anterior) o `TRANSFERENCIA`.
 * `reserva_id`: solo en el manual con reserva (Issue 29.1). Su `jti` es el del QR de la reserva y pasa por las mismas reglas que un ingreso con QR: reserva existente, vigencia y duplicados.
 * `dni`: opcional (puede venir vacío; se guarda `NULL`). Máximo 20 caracteres.
@@ -219,6 +220,7 @@ Campos de un ingreso `MANUAL`:
 Reglas de cada registro:
 
 * `fecha_escaneo` tiene que traer zona horaria; se guarda en UTC. Sin zona, el registro va a `errores` (ver [zonas-horarias.md](./zonas-horarias.md)).
+* Un ingreso con reserva (QR o manual con reserva) solo se acepta si el día de `fecha_escaneo` en Buenos Aires está dentro de la estadía de la reserva, de `fecha_ingreso` a `fecha_egreso`, con los dos extremos incluidos (Issue 28.1). Se compara con las fechas de la reserva guardada en la base, no con las del token, y con la hora real del escaneo y no la de llegada del lote. Si no cumple, el registro va a `errores` con un motivo como `QR fuera de fecha: se escaneó el 2026-10-05 y la reserva es del 2026-10-01 al 2026-10-03.` y no frena el resto del lote.
 * El `jti` es único en la base. Si llega uno ya guardado:
   * desde el **mismo** `dispositivo_id`, es un reintento de red: se confirma en `sincronizados_jti` sin crear nada;
   * desde **otro** dispositivo, es un QR clonado: se guarda en `conflictos_sincronizacion`, la reserva pasa a `ALERTA_CLONACION` y el `jti` también se confirma, para que la PWA lo saque de su cola.

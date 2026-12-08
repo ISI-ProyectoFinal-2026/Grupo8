@@ -91,3 +91,16 @@ La PWA se usa al aire libre y con apuro: además de WCAG, mantiene los botones g
 | Escáner | El número de lugares libres ("57 / 100") es un `h2` | Lo usa la prueba E2E de cancelación para leer la capacidad. Conviene pasarlo a texto común y cambiar esa prueba en una issue aparte |
 | Escáner | La vista de la cámara la dibuja `html5-qrcode` | No se controla su marcado; el campo del token es la alternativa accesible y siempre está visible |
 | Escáner | No hay "Saltar al contenido" | La barra superior no tiene nada que se use con Tab, así que no hay bloque que saltar |
+
+---
+
+## Ajustes posteriores (Issue 28)
+
+| Sub-issue | Pauta | Cómo se cumple |
+|---|---|---|
+| 28.4 Ver contraseña | 2.1.1 Teclado, 4.1.2 Nombre, función y valor | El ojo es un `<button type="button">` nativo: entra en el orden de Tab (usuario, contraseña, ojo, "Ingresar") y se opera con Enter y Espacio. Su nombre cambia entre "Mostrar contraseña" y "Ocultar contraseña" y `aria-pressed` indica el estado. Los íconos llevan `aria-hidden`. Nota: la guía WAI-ARIA desaconseja cambiar el nombre y a la vez usar `aria-pressed`; se mantienen los dos porque la sub-issue lo pide |
+| 28.4 Ver contraseña | 1.3.1 Etiquetas | El `<label htmlFor="password">` sigue asociado al `<input>`: el componente conserva el `id` y no lo duplica |
+| 28.4 Ver contraseña | 2.5.8 Tamaño de los objetivos, 2.4.7 Foco visible | El botón mide 44 × 44 px y tiene anillo de foco de 2 px |
+| 28.3 Cerrar sesión | 2.4.3 Orden del foco, 4.1.2 | El diálogo de confirmación (Radix) mantiene el foco adentro, lo empieza en "Cancelar" y lo devuelve al botón al cerrarse |
+| 28.3 Cerrar sesión | 4.1.2, 1.4.1 Uso del color | Sin conexión, el botón usa `aria-disabled` y no `disabled`, así sigue en el orden de Tab y el lector de pantalla lo anuncia. El motivo está siempre a la vista, con ícono y texto y no solo color |
+| 28.5 Monto | 1.3.1 y 3.3.2 Etiquetas, 3.3.1 Errores | El campo conserva su `<label htmlFor>` y acepta `aria-invalid`, `aria-describedby` y el mensaje de error con `ErrorDeCampo`. Es `type="text"` con `inputMode="decimal"`: teclado numérico en el celular sin los problemas de `type="number"` |
