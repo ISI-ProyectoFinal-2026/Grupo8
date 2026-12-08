@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useConexion } from '@/hooks/useConexion';
+import { MontoInput } from '@/components/MontoInput';
+import { numeroAMontoVisual, parsearMontoNumerico } from '@/utils/formatoMonto';
 import {
   ETIQUETA_FORMA_PAGO,
   FORMA_PAGO_POR_DEFECTO,
@@ -75,7 +77,7 @@ const FORMULARIO_VACIO = {
   noches: '0',
   personas: [] as PersonaForm[], // el titular y los acompañantes que son socios; solo si hay descuento de socio (29.5)
   tramos: {} as Record<string, string>, // personas por tramo de edad (código del descuento → cantidad); solo si hay descuentos por edad (29.4)
-  monto: '',
+  monto: '', // texto que ve el guardia ("12.500,5"); el número se calcula al guardar (28.5)
   formaPago: FORMA_PAGO_POR_DEFECTO, // cómo pagó el visitante (29.3)
   montoEditado: false, // el guardia cambió el monto a mano: deja de recalcularse solo
 };
@@ -298,10 +300,10 @@ export default function RegistroManual() {
           Number(form.noches)
         )
       : null);
-  // Mientras el guardia no lo toque, el monto es el calculado
+  // Mientras el guardia no lo toque, el monto es el calculado (con el mismo formato del campo)
   const montoMostrado =
     !form.montoEditado && montoCalculado !== null
-      ? String(montoCalculado)
+      ? numeroAMontoVisual(montoCalculado)
       : form.monto;
 
   // Al cambiar de vista, el foco va al título de la confirmación: el lector la anuncia
@@ -394,8 +396,8 @@ export default function RegistroManual() {
       }
     }
 
-    const monto = Number(montoMostrado);
-    if (montoMostrado.trim() === '' || !Number.isFinite(monto) || monto < 0) {
+    const monto = parsearMontoNumerico(montoMostrado);
+    if (monto === null) {
       setError('Ingresá el monto cobrado (0 si no se cobró nada).');
       return;
     }
@@ -896,24 +898,20 @@ export default function RegistroManual() {
           <Label htmlFor="manual-monto" className="text-base">
             Monto cobrado ($)
           </Label>
-          <Input
+          <MontoInput
             id="manual-monto"
-            type="number"
-            min="0"
-            step="0.01"
-            inputMode="decimal"
             value={montoMostrado}
-            onChange={(e) =>
+            onValueChange={(visual) =>
               setForm((actual) => ({
                 ...actual,
-                monto: e.target.value,
+                monto: visual,
                 montoEditado: true,
               }))
             }
             aria-describedby={
               montoCalculado !== null ? 'ayuda-monto' : undefined
             }
-            placeholder="0.00"
+            placeholder="0,00"
             className="h-12 text-base"
             required
           />

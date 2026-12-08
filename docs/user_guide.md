@@ -27,7 +27,7 @@ Finalizado el proceso, el usuario será redirigido a una vista específica (éxi
 
 ### 1.3. Autogestión y Panel de Usuario
 
-Los clientes pueden iniciar sesión en el portal utilizando su DNI o correo electrónico; al ingresar van directamente a "Mis Reservas". Este inicio de sesión es solo para clientes y socios: los guardias y los administradores tienen el suyo, en su propia app (ver secciones 2.2 y 3).
+Los clientes pueden iniciar sesión en el portal utilizando su DNI o correo electrónico; al ingresar van directamente a "Mis Reservas". Este inicio de sesión es solo para clientes y socios: los guardias y los administradores tienen el suyo, en su propia app (ver secciones 2.2 y 3). En los tres inicios de sesión (clientes, guardias y administradores) el campo de contraseña tiene un botón con forma de ojo: tocarlo, o usar Enter o Espacio con el teclado, muestra la contraseña para revisar que esté bien escrita; volver a tocarlo la oculta.
 La web muestra el nombre, los horarios y los datos de contacto del camping. El pie de página incluye el enlace "Botón de arrepentimiento".
 Las secciones "Perfil" y "Mis Reservas" son exclusivas para socios. Se puede reservar sin iniciar sesión, pero esas reservas no aparecen en ningún listado personal.
 Dentro del apartado "Perfil", los socios pueden visualizar el estado de su membresía: "Membresía vigente" (con la fecha hasta la que está al día) o "Membresía vencida". Un socio con la cuota vencida igualmente puede iniciar sesión, para ver su estado.
@@ -66,6 +66,7 @@ Si la aplicación no refleja los últimos cambios visuales (debido al guardado e
 
 Antes de comenzar a operar en la barrera de entrada, el guardia debe iniciar sesión en `/acceso/login` con su usuario estando conectado a internet; al hacerlo, el sistema lo lleva directamente al escáner. Ese inicio de sesión es solo para guardias: con un usuario de otro rol se muestra "Acceso denegado".
 La sesión del guardia dura 7 días. Si vence mientras no hay conexión, puede seguir escaneando y registrando ingresos sin problema; al volver la red, el sistema le pedirá iniciar sesión nuevamente y los ingresos pendientes se envían después, sin perderse ninguno.
+La sesión queda guardada en el celular: si se cierra la app o se recarga la página, el guardia vuelve a entrar sin escribir su usuario, también sin Internet. Si la sesión venció y no hay conexión, aparece el aviso "Tu sesión venció. Podés seguir escaneando: los ingresos quedan guardados en este dispositivo."; con conexión, la app pide iniciar sesión de nuevo.
 En esta carga inicial, la aplicación descargará en la base de datos local del dispositivo la configuración de capacidad máxima, la clave criptográfica para leer los QR y una lista negra con las reservas que fueron canceladas.
 
 Para moverse dentro de la app:
@@ -75,12 +76,15 @@ Para moverse dentro de la app:
 
 Todas las pantallas funcionan sin conexión, también si se recarga la app.
 
+**Cerrar sesión.** Al tocar "Cerrar sesión" aparece una pregunta de confirmación, con "Cancelar" ya seleccionado para que un toque de más no cierre la sesión. Si quedan ingresos sin enviar, el aviso dice cuántos son: no se pierden, quedan guardados en el celular y se envían cuando se vuelve a iniciar sesión con Internet. **Sin conexión no se puede cerrar la sesión**: un cartel amarillo lo explica, porque para volver a entrar hace falta Internet y el guardia quedaría afuera. Hay que esperar a recuperar la señal.
+
 ### 2.3. Escaneo y Validación (Modo Offline)
 
 Cuando llega un visitante, debe mostrar el código QR en su pantalla.
 El guardia utiliza el escáner de la PWA, el cual se pausa instantáneamente al detectar un código para evitar lecturas repetidas por accidente.
 Sin necesidad de consultar al servidor, la aplicación realiza cálculos matemáticos para asegurar que la firma sea auténtica, que la fecha sea la correcta y que el QR no figure en la lista negra ni haya sido escaneado previamente.
 Si el código es válido, se aprueba el acceso mostrando una pantalla verde; de lo contrario, se deniega el ingreso.
+Un QR solo vale durante la estadía de la reserva, desde el día de ingreso hasta el día de egreso, ambos incluidos, según el día de Buenos Aires. Si el visitante llega antes o después, aparece "Este QR no es válido para hoy" y no se registra el ingreso.
 
 ### 2.4. Ingresos Manuales y Control de Aforo
 
@@ -90,6 +94,8 @@ Desde "Registro manual", en la barra inferior, el guardia registra ingresos espo
 **Manual con reserva.** Se elige "Manual con Reserva", se completan el DNI y el nombre del visitante y se pega el código de la reserva (el texto del QR). El código se verifica en el celular, sin Internet. Si es de otro día, está vencido, fue modificado o la reserva está cancelada, se avisa y no se guarda; si la reserva ya ingresó, se muestra "Esta reserva ya ingresó". La cantidad de personas la define la reserva.
 
 **Espontáneo (sin reserva).** Se completan el nombre y los acompañantes y se elige el tipo de reserva y las noches (0 = pasa el día). El monto se calcula solo con los precios guardados en el celular y el guardia lo puede corregir a mano. Si el celular todavía no descargó los tipos de reserva, se avisa y el monto se ingresa a mano. Un tipo por persona cobra precio × personas × noches (pasar el día cuenta como una jornada); una cabaña o casa cobra precio × noches, sin importar cuántas personas sean.
+
+**Monto.** Mientras se escribe, el monto se muestra con puntos de miles (al escribir `100000` se ve `100.000`) y la coma como separador decimal (`12500,75` se ve `12.500,75`), hasta 2 decimales. Se puede corregir un dígito en cualquier lugar sin que el cursor salte al final. El sistema guarda y envía el número sin puntos (`100000.5`).
 
 **Forma de pago.** Se elige "Efectivo" (por defecto) o "Transferencia". El resumen de cobros del panel las muestra por separado.
 

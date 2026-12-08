@@ -144,7 +144,7 @@ describe('Registro manual: varias personas y descuentos por edad (29.4)', () => 
     cargarTramo(/^Jubilados/, '1');
 
     // 5000 + 2500 (menor, 50 %) + 3500 (jubilado, 30 %)
-    await waitFor(() => expect(campoMonto().value).toBe('11000'));
+    await waitFor(() => expect(campoMonto().value).toBe('11.000'));
     expect(screen.getByText(/Incluye descuento en 2 personas/)).toBeTruthy();
   });
 
@@ -165,7 +165,7 @@ describe('Registro manual: varias personas y descuentos por edad (29.4)', () => 
     expect(
       (screen.getByLabelText(/^Jubilados/) as HTMLInputElement).value
     ).toBe('0');
-    await waitFor(() => expect(campoMonto().value).toBe('5000'));
+    await waitFor(() => expect(campoMonto().value).toBe('5.000'));
   });
 
   it('multiplica por las noches antes de aplicar el descuento', async () => {
@@ -181,7 +181,7 @@ describe('Registro manual: varias personas y descuentos por edad (29.4)', () => 
     cargarTramo(/^Menores de 12/, '1');
 
     // 10000 + 5000 (50 % de 10000)
-    await waitFor(() => expect(campoMonto().value).toBe('15000'));
+    await waitFor(() => expect(campoMonto().value).toBe('15.000'));
   });
 
   it('guarda el monto con descuentos y la cantidad de personas, sin conexión', async () => {
@@ -191,7 +191,7 @@ describe('Registro manual: varias personas y descuentos por edad (29.4)', () => 
     await elegirTipo(CARPA.id);
     await screen.findByLabelText(/^Menores de 12/);
     cargarTramo(/^Menores de 12/, '1');
-    await waitFor(() => expect(campoMonto().value).toBe('7500'));
+    await waitFor(() => expect(campoMonto().value).toBe('7.500'));
 
     guardar();
 
@@ -211,7 +211,7 @@ describe('Registro manual: varias personas y descuentos por edad (29.4)', () => 
 
     await elegirTipo(CARPA.id);
 
-    await waitFor(() => expect(campoMonto().value).toBe('10000'));
+    await waitFor(() => expect(campoMonto().value).toBe('10.000'));
     expect(screen.queryByLabelText(/^Menores de 12/)).toBeNull();
   });
 
@@ -233,7 +233,7 @@ describe('Registro manual: varias personas y descuentos por edad (29.4)', () => 
 
     cargarTramo(/^Adultos jóvenes/, '1');
 
-    await waitFor(() => expect(campoMonto().value).toBe('4500'));
+    await waitFor(() => expect(campoMonto().value).toBe('4.500'));
   });
 
   it('en la cabaña no pide tramos de edad: se cobra por noche', async () => {
@@ -243,7 +243,7 @@ describe('Registro manual: varias personas y descuentos por edad (29.4)', () => 
 
     await elegirTipo(CABANA.id);
 
-    await waitFor(() => expect(campoMonto().value).toBe('25000'));
+    await waitFor(() => expect(campoMonto().value).toBe('25.000'));
     expect(screen.queryByLabelText(/^Menores de 12/)).toBeNull();
   });
 
@@ -256,6 +256,6 @@ describe('Registro manual: varias personas y descuentos por edad (29.4)', () => 
     expect(
       await screen.findByText(/todavía no descargó los descuentos/)
     ).toBeTruthy();
-    await waitFor(() => expect(campoMonto().value).toBe('5000'));
+    await waitFor(() => expect(campoMonto().value).toBe('5.000'));
   });
 });

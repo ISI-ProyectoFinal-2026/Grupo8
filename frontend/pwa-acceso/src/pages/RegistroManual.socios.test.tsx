@@ -207,7 +207,7 @@ describe('Registro manual: marcar socios y verificarlos con el padrón (29.5)', 
     await marcarTitular();
 
     expect(await screen.findByText(/Socio vigente/)).toBeTruthy();
-    await waitFor(() => expect(campoMonto().value).toBe('4000')); // 5000 con 20 %
+    await waitFor(() => expect(campoMonto().value).toBe('4.000')); // 5000 con 20 %
     expect(screen.getByText(/Incluye descuento en 1 persona/)).toBeTruthy();
   });
 
@@ -233,7 +233,7 @@ describe('Registro manual: marcar socios y verificarlos con el padrón (29.5)', 
     expect(
       await screen.findByText(/No figura en el padrón guardado/)
     ).toBeTruthy();
-    await waitFor(() => expect(campoMonto().value).toBe('5000'));
+    await waitFor(() => expect(campoMonto().value).toBe('5.000'));
   });
 
   it('el guardia puede aplicar el descuento igual a quien no figura', async () => {
@@ -248,7 +248,7 @@ describe('Registro manual: marcar socios y verificarlos con el padrón (29.5)', 
       ).findByLabelText('Aplicar el descuento de todas formas')
     );
 
-    await waitFor(() => expect(campoMonto().value).toBe('4000'));
+    await waitFor(() => expect(campoMonto().value).toBe('4.000'));
   });
 
   it('una cuota vencida no recibe el descuento y dice desde cuándo', async () => {
@@ -261,7 +261,7 @@ describe('Registro manual: marcar socios y verificarlos con el padrón (29.5)', 
     expect(
       await screen.findByText(/Socio con la cuota vencida el 01\/01\/2000/)
     ).toBeTruthy();
-    await waitFor(() => expect(campoMonto().value).toBe('5000'));
+    await waitFor(() => expect(campoMonto().value).toBe('5.000'));
   });
 
   it('sin padrón descargado avisa que no se puede verificar', async () => {
@@ -275,7 +275,7 @@ describe('Registro manual: marcar socios y verificarlos con el padrón (29.5)', 
     expect(
       await screen.findByText(/todavía no descargó el padrón de socios/)
     ).toBeTruthy();
-    await waitFor(() => expect(campoMonto().value).toBe('5000'));
+    await waitFor(() => expect(campoMonto().value).toBe('5.000'));
   });
 
   it('un acompañante socio se verifica con su propio DNI', async () => {
@@ -292,7 +292,7 @@ describe('Registro manual: marcar socios y verificarlos con el padrón (29.5)', 
     );
 
     // el titular paga 5000 y el acompañante socio 4000
-    await waitFor(() => expect(campoMonto().value).toBe('9000'));
+    await waitFor(() => expect(campoMonto().value).toBe('9.000'));
   });
 
   it('guarda los DNI de los socios con descuento para que el servidor los revise', async () => {
@@ -307,7 +307,7 @@ describe('Registro manual: marcar socios y verificarlos con el padrón (29.5)', 
         target: { value: DNI_ACOMPANANTE },
       }
     );
-    await waitFor(() => expect(campoMonto().value).toBe('8000'));
+    await waitFor(() => expect(campoMonto().value).toBe('8.000'));
 
     guardar();
 
@@ -330,7 +330,7 @@ describe('Registro manual: marcar socios y verificarlos con el padrón (29.5)', 
         screen.getByRole('group', { name: 'Titular' })
       ).findByLabelText('Aplicar el descuento de todas formas')
     );
-    await waitFor(() => expect(campoMonto().value).toBe('4000'));
+    await waitFor(() => expect(campoMonto().value).toBe('4.000'));
 
     guardar();
 
@@ -386,7 +386,7 @@ describe('Registro manual: marcar socios y verificarlos con el padrón (29.5)', 
     });
 
     // titular socio 4000, acompañante socio 4000, menor 2500
-    await waitFor(() => expect(campoMonto().value).toBe('10500'));
+    await waitFor(() => expect(campoMonto().value).toBe('10.500'));
   });
 
   it('a los socios no se les pide la edad: los descuentos no se suman, se usa un solo tramo por persona', async () => {
@@ -419,7 +419,7 @@ describe('Registro manual: marcar socios y verificarlos con el padrón (29.5)', 
     ).toBeNull();
     expect(await screen.findByText(/Socio vigente/)).toBeTruthy();
     // 25000 × 2 noches con 20 % de socio
-    await waitFor(() => expect(campoMonto().value).toBe('40000'));
+    await waitFor(() => expect(campoMonto().value).toBe('40.000'));
     expect(screen.getByText(/Incluye el descuento de socio/)).toBeTruthy();
   });
 
@@ -434,7 +434,7 @@ describe('Registro manual: marcar socios y verificarlos con el padrón (29.5)', 
       target: { value: '1' },
     });
     await marcarTitular('39999999');
-    await waitFor(() => expect(campoMonto().value).toBe('25000'));
+    await waitFor(() => expect(campoMonto().value).toBe('25.000'));
 
     fireEvent.click(
       await within(
@@ -442,7 +442,7 @@ describe('Registro manual: marcar socios y verificarlos con el padrón (29.5)', 
       ).findByLabelText('Aplicar el descuento de todas formas')
     );
 
-    await waitFor(() => expect(campoMonto().value).toBe('20000'));
+    await waitFor(() => expect(campoMonto().value).toBe('20.000'));
   });
 
   it('el DNI del titular no se pide al principio: aparece al marcarlo como socio', async () => {
@@ -490,7 +490,7 @@ describe('Registro manual: marcar socios y verificarlos con el padrón (29.5)', 
     await elegirCarpa();
     await marcarTitular();
     fireEvent.click(screen.getByLabelText('El titular es socio'));
-    await waitFor(() => expect(campoMonto().value).toBe('5000'));
+    await waitFor(() => expect(campoMonto().value).toBe('5.000'));
 
     guardar();
 

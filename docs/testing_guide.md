@@ -66,6 +66,11 @@ El backend implementa una suite de pruebas automatizadas utilizando `pytest` jun
 * **Reglas configurables (`test_configuracion_camping.py`):** `dias_cancelacion` entre 0 y 365, `porcentaje_devolucion` entre 0 y 100, valores por defecto (1 y 100) y que un camping creado sin esos campos los toma.
 * **Devoluciones en otros módulos:** `test_plazo_de_pago.py` comprueba la marca de devolución del pago tardío (17.5) y `test_cobros_api.py`, que el resumen de cobros resta las devoluciones parciales.
 
+### 1.9. Vigencia del QR al sincronizar (Issue 28.1)
+
+* **`tests/test_ingresos_vigencia.py`:** `bulk-sync` acepta un QR escaneado dentro de la estadía de la reserva (con los dos extremos incluidos) y rechaza el de antes del ingreso o después del egreso, también en el manual con reserva. La estadía de las pruebas es de diciembre de 2099, para comprobar que se compara contra el día del escaneo (`fecha_escaneo`) y no contra la fecha de hoy. Cubre además que el rechazo no deja rastro ni pone la reserva en alerta, que el motivo dice el día escaneado y la estadía, que no frena al resto del lote, que reenviar un ingreso ya aceptado no se vuelve a validar y que el manual sin reserva no se ve afectado. Se ejecuta con `pipenv run pytest tests/test_ingresos_vigencia.py` desde `backend/`.
+* **`security/test_security_service.py`:** el QR emitido lleva `dat` y `egr`, `egr` es obligatorio y un QR de un solo día puede tener el mismo valor en ambos.
+
 ## 2. Pruebas de Frontend (`vitest`)
 
 La PWA emplea `vitest` para ejecutar pruebas unitarias y de integración que validan el comportamiento desconectado de la red, la criptografía en el navegador y el motor transaccional local.
@@ -136,6 +141,25 @@ La PWA emplea `vitest` para ejecutar pruebas unitarias y de integración que val
 * **`src/utils/montoManual.test.ts`:** precios por persona y por unidad, redondeo al centavo, el descuento más alto sin sumar, tramos y cabaña con socio.
 * **`src/lib/padronSocios.test.ts`, `src/services/padronOffline.test.ts` y `LayoutAcceso.test.tsx`:** vigencia al día de Buenos Aires, formato del padrón, descargas que no pisan lo guardado y que `LayoutAcceso` descarga tipos, descuentos y padrón al abrir y al volver la conexión.
 * **Backend:** `tests/test_socios_ingreso_manual.py` (padrón con vencidos y sin vencimiento, socio vigente, vencido, baja e inexistente señalados, varios DNI, ingreso sin DNI del titular y que nunca se rechaza el lote), `tests/test_descuentos_publicos_api.py` (solo activos, sin token) y `tests/test_admin_ingresos_api.py` (`forma_pago` y `socio_no_valido`).
+
+### 2.9. Sesión, QR, Contraseña y Monto (Issue 28)
+
+Se ejecutan desde `frontend/pwa-acceso`: `npx vitest run <archivo>`.
+
+* **28.1, QR fuera de fecha:** `src/utils/vigenciaQR.test.ts` (días de Buenos Aires con los dos extremos incluidos, QR con y sin `egr`, fechas ilegibles que se rechazan sin adivinar un rango, QR de un solo día, antes o después de la estadía, y que a las 22:30 de Argentina la fecha UTC ya es la del día siguiente, por eso no se usa `toISOString()`) y `src/services/accessValidationService.test.ts` (`FUERA_DE_FECHA` según la hora, incluidos 23:59:59, 00:00:00 y 22:30).
+* **28.2, sesión guardada:** `src/utils/sesionToken.test.ts` (vencimiento y tokens ilegibles), `src/services/dbService.sesion.test.ts` (guardar, leer y borrar la sesión sin tocar la cola) y `src/context/AuthContext.test.tsx` (token vigente y vencido, con y sin conexión; que un token vencido con conexión no borra los ingresos pendientes; otro rol; migración desde `localStorage`; y que las sesiones de socios siguen en `localStorage`).
+* **28.3, cerrar sesión:** `src/components/layout/BarraNavegacionInferior.test.tsx` y `LayoutAcceso.test.tsx` (confirmar cierra la sesión una sola vez; Cancelar y Escape no; el foco empieza en "Cancelar" y vuelve al botón; el aviso con la cantidad de pendientes, que advierte pero no bloquea; el botón con `aria-disabled` sin conexión; y el diálogo que se cierra si se corta la red).
+* **28.4, ver contraseña:** `src/components/CampoContrasena.test.tsx` (tipo del campo, nombre y `aria-pressed` del botón, que no envía el formulario, props nativas y teclado real con `userEvent`: Tab, Enter y Espacio), `src/components/auth/FormularioLogin.test.tsx` y `src/__tests__/rutasLogin.test.tsx` (el botón está en los tres inicios de sesión). Usa `@testing-library/user-event`.
+* **28.5, monto con puntos de miles:** `src/utils/formatoMonto.test.ts` (formateo, decimales, caracteres inválidos, conversión a número y posición del cursor), `src/components/MontoInput.test.tsx` (tipeo con teclado real, borrar o insertar en el medio de `1.000.000` comprobando `selectionStart`, Backspace sobre un punto, accesibilidad) y `src/pages/RegistroManual.monto.test.tsx` (el monto se guarda en IndexedDB como `number` sin puntos). Los tests de `RegistroManual.*.test.tsx` comparan el monto calculado con el formato nuevo (`5.000`).
+* **Qué no cubren las pruebas automáticas:** jsdom no reproduce lo que hace el navegador con el cursor cuando se descarta un carácter, ni el árbol de accesibilidad real. Se comprueba a mano con la guía de abajo.
+
+**Verificación manual (QA):**
+
+1. *Ver contraseña:* en cada login, Tab hasta el ojo, Enter muestra la contraseña y Espacio la oculta, sin enviar el formulario. En Chrome DevTools, pestaña Accessibility, el botón figura como `button` "Mostrar contraseña" con `pressed: false` y, activado, "Ocultar contraseña" con `pressed: true`.
+2. *Monto:* escribir `100000`, agregar `,50` y ver `100.000,50`. Poner el cursor después del primer `1` y apretar Backspace, o escribir un dígito: el cursor debe quedar en ese lugar. Escribir una letra en el medio: no entra y el cursor no se mueve.
+3. *Monto guardado:* con la red cortada, guardar un ingreso manual y en DevTools, Application, IndexedDB, `ingresos_pendientes`, comprobar que `monto_cobrado` es un número (`100000.5`).
+4. *Cerrar sesión:* con conexión, "Cerrar sesión" pide confirmación. Sin conexión, el botón no cierra y el cartel lo explica.
+5. *Sesión guardada:* iniciar sesión como guardia, cerrar la pestaña, cortar la red y abrir `/acceso`: la app abre sin pedir usuario.
 
 ## 3. Pruebas End-to-End (E2E) y Dispositivos Reales
 

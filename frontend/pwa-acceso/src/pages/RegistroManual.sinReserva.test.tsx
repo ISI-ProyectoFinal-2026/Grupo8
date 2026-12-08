@@ -118,7 +118,7 @@ describe('Registro manual sin reserva: tipo, noches y monto automático (29.2)',
     await elegirTipo(CARPA.id);
     cambiarNoches('2');
 
-    expect(campoMonto().value).toBe('20000'); // 5000 × 2 personas × 2 noches
+    expect(campoMonto().value).toBe('20.000'); // 5000 × 2 personas × 2 noches
     expect(screen.getByRole('option', { name: /Carpa/ })).toBeTruthy();
     expect(screen.getByRole('option', { name: /Cabaña/ })).toBeTruthy();
   });
@@ -130,7 +130,7 @@ describe('Registro manual sin reserva: tipo, noches y monto automático (29.2)',
 
     await elegirTipo(CARPA.id);
 
-    expect(campoMonto().value).toBe('10000'); // 5000 × 2 personas × 1 jornada
+    expect(campoMonto().value).toBe('10.000'); // 5000 × 2 personas × 1 jornada
   });
 
   it('en la cabaña cobra el precio por noche, sin importar las personas, y arranca en 1 noche', async () => {
@@ -142,10 +142,10 @@ describe('Registro manual sin reserva: tipo, noches y monto automático (29.2)',
     expect((screen.getByLabelText(/^Noches/) as HTMLInputElement).value).toBe(
       '1'
     );
-    expect(campoMonto().value).toBe('25000');
+    expect(campoMonto().value).toBe('25.000');
 
     cambiarNoches('3');
-    expect(campoMonto().value).toBe('75000');
+    expect(campoMonto().value).toBe('75.000');
   });
 
   it('el monto se recalcula al cambiar las personas', async () => {
@@ -154,13 +154,13 @@ describe('Registro manual sin reserva: tipo, noches y monto automático (29.2)',
     completarVisitante('0');
     await elegirTipo(CARPA.id);
     cambiarNoches('1');
-    expect(campoMonto().value).toBe('5000');
+    expect(campoMonto().value).toBe('5.000');
 
     fireEvent.change(screen.getByLabelText('Acompañantes'), {
       target: { value: '2' },
     });
 
-    expect(campoMonto().value).toBe('15000');
+    expect(campoMonto().value).toBe('15.000');
   });
 
   it('el guardia puede corregir el monto, y se guarda lo que escribió', async () => {
@@ -171,7 +171,7 @@ describe('Registro manual sin reserva: tipo, noches y monto automático (29.2)',
     cambiarNoches('2');
 
     fireEvent.change(campoMonto(), { target: { value: '18000' } });
-    expect(campoMonto().value).toBe('18000');
+    expect(campoMonto().value).toBe('18.000');
     guardar();
 
     await screen.findByRole('heading', { name: 'Ingreso registrado' });
@@ -191,7 +191,7 @@ describe('Registro manual sin reserva: tipo, noches y monto automático (29.2)',
 
     cambiarNoches('2');
 
-    expect(campoMonto().value).toBe('10000');
+    expect(campoMonto().value).toBe('10.000');
   });
 
   it('guarda el monto calculado en el ingreso, sin conexión', async () => {
