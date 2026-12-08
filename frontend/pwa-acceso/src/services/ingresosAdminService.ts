@@ -20,6 +20,18 @@ export interface IngresoAdmin {
   forma_pago: FormaPagoIngreso | null;
   /** Socios del ingreso manual que no validaron al sincronizar (baja o cuota vencida); null si todo estaba en orden. */
   socio_no_valido: string | null;
+  /** Quién ingresó: el titular de la reserva (web) o el nombre que cargó el guardia (manual). null en manuales viejos. */
+  titular: string | null;
+  /** DNI cargado por el guardia (manual) o DNI del titular de la reserva, si lo guardó (web). */
+  dni: string | null;
+  /** Tipo de la reserva (carpa, cabaña...). null en los manuales y en reservas anteriores a los tipos. */
+  tipo_reserva: string | null;
+  /** Manual: lo que cobró el guardia. Web: lo cobrado por Mercado Pago de la reserva, sin lo devuelto. null si no hay cobro. */
+  monto_cobrado: number | null;
+  /** Dispositivo (PWA) que registró el ingreso. */
+  dispositivo_id: string | null;
+  /** false: un administrador no lo admitió al resolver un QR duplicado; no cuenta en la ocupación. */
+  admitido: boolean;
 }
 
 export interface IngresosPaginados {
