@@ -195,9 +195,13 @@ def get_test_user(db: Session = Depends(get_db)):
     return {"user_id": str(resultado[0]) if resultado else "No hay usuarios"}
 
 
+# Una reserva de otro usuario responde igual que una que no existe, para no revelar cuáles hay
+RESERVA_NO_ENCONTRADA = "Reserva no encontrada."
+
+
 @router.get("/reconcile/{reserva_id}", summary="Reconciliar operación huérfana manual")
 def reconciliar_pago(
-    reserva_id: str,
+    reserva_id: uuid.UUID,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     usuario: User = Depends(get_current_user),
@@ -207,18 +211,19 @@ def reconciliar_pago(
     Busca en Mercado Pago los pagos asociados a la reserva y, si hay uno aprobado, sigue el mismo
     camino que el webhook. Lo usa la verificación de pago de Mis reservas; un administrador
     también puede llamarlo para cualquier reserva.
-    """
-    reserva = db.query(Reserva).filter(Reserva.id == reserva_id).first()
-    
-    if not reserva:
-        raise HTTPException(status_code=404, detail="Reserva no encontrada en la base de datos.")
 
-    # Las reservas sin cuenta no tienen dueño: solo un administrador puede verificarlas
-    if usuario.rol != RoleEnum.ADMIN and reserva.user_id != usuario.id:
-        raise HTTPException(
-            status_code=403,
-            detail="Solo el dueño de la reserva o un administrador puede verificar el pago.",
-        )
+    Solo la ve su dueño o un administrador. Para cualquier otro usuario, una reserva ajena (o sin
+    cuenta) responde 404 igual que una que no existe, así no se puede averiguar qué ids existen.
+    """
+    consulta = db.query(Reserva).filter(Reserva.id == reserva_id)
+    # El dueño se filtra en la misma consulta: no hay dos caminos con respuestas distintas.
+    # Las reservas sin cuenta (user_id NULL) no coinciden con nadie: solo las ve un administrador
+    if usuario.rol != RoleEnum.ADMIN:
+        consulta = consulta.filter(Reserva.user_id == usuario.id)
+    reserva = consulta.first()
+
+    if reserva is None:
+        raise HTTPException(status_code=404, detail=RESERVA_NO_ENCONTRADA)
 
     # Si la reserva ya fue pagada, frenamos el proceso para no hacer peticiones innecesarias.
     # Las canceladas por vencimiento sí se consultan: puede haber entrado un pago tarde

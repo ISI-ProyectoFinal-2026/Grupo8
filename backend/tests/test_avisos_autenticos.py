@@ -374,7 +374,8 @@ def test_otro_cliente_no_puede_reconciliar_una_reserva_ajena(mp, datos, sesion):
 
     response = client.get(f"/api/payments/reconcile/{reserva_id}")
 
-    assert response.status_code == 403
+    # 404 y no 403: una reserva ajena responde igual que una inexistente (32.1)
+    assert response.status_code == 404
     assert mp.consultas == 0
 
 
@@ -384,7 +385,7 @@ def test_un_cliente_no_puede_reconciliar_una_reserva_sin_cuenta(mp, datos, sesio
 
     response = client.get(f"/api/payments/reconcile/{reserva_id}")
 
-    assert response.status_code == 403
+    assert response.status_code == 404
 
 
 def test_un_admin_puede_reconciliar_cualquier_reserva(mp, correo, datos, sesion):
@@ -398,13 +399,14 @@ def test_un_admin_puede_reconciliar_cualquier_reserva(mp, correo, datos, sesion)
     assert response.json()["status"] == "reconciliado"
 
 
-def test_seguridad_no_puede_reconciliar(mp, datos, sesion):
+def test_seguridad_no_puede_reconciliar_una_reserva_que_no_es_suya(mp, datos, sesion):
     reserva_id = datos.reserva(user_id=None)
     sesion(datos.usuario(rol=RoleEnum.SEGURIDAD))
 
     response = client.get(f"/api/payments/reconcile/{reserva_id}")
 
-    assert response.status_code == 403
+    assert response.status_code == 404
+    assert mp.consultas == 0
 
 
 # ---------- test-user ----------
