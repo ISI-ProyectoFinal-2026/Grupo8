@@ -7,7 +7,12 @@ import { AUTH_EXPIRED_EVENT } from '@/context/AuthContext';
 import { db } from '../db/db';
 import { dbService, MAX_HISTORIAL } from './dbService';
 import { EVENTO_OCUPACION_ACTUALIZADA } from '../lib/eventosSync';
-import { CLAVE_ULTIMA_SINCRONIZACION, MENSAJE_SESION, syncService } from './syncService';
+import {
+  CLAVE_ULTIMA_SINCRONIZACION,
+  MENSAJE_SESION,
+  syncService,
+  TIEMPO_MAXIMO_BULK_SYNC_MS,
+} from './syncService';
 
 /**
  * Issue 8.4 — Comportamiento Offline/Online (integration tests).
@@ -743,5 +748,240 @@ describe('Ocupación real después de sincronizar (30.2)', () => {
 
     expect(await dbService.contarIngresosPendientes()).toBe(0);
     expect(await dbService.obtenerOcupacion()).toBe(30);
+  });
+});
+
+
+/**
+ * 32.3 — Si la red queda colgada, bulk-sync se corta a los 15 s, la cola no pierde nada y el
+ * reintento sigue la política de siempre (5 s, 15 s y 45 s).
+ */
+describe('Tiempo máximo de espera de bulk-sync (32.3)', () => {
+  const RETRASOS_MS = [5_000, 15_000, 45_000];
+
+  /** fetch que nunca responde, pero que (como el real) falla con AbortError si lo abortan. */
+  function fetchColgado() {
+    return vi.fn().mockImplementation(
+      (_url: string, opciones: RequestInit) =>
+        new Promise((_resolver, rechazar) => {
+          opciones.signal?.addEventListener('abort', () => {
+            rechazar(new DOMException('The operation was aborted.', 'AbortError'));
+          });
+        })
+    );
+  }
+
+  const señalDelEnvio = (fetchMock: ReturnType<typeof vi.fn>, numeroDeEnvio: number) =>
+    (fetchMock.mock.calls[numeroDeEnvio - 1][1] as RequestInit).signal as AbortSignal;
+
+  // El setTimeout verdadero, guardado antes de que los temporizadores se simulen
+  const setTimeoutReal = globalThis.setTimeout.bind(globalThis);
+
+  /**
+   * Espera (sin tocar el reloj simulado) a que el motor llegue a hacer el envío número `n`.
+   * No se usa vi.waitFor porque con temporizadores simulados adelanta el reloj en cada chequeo
+   * y los tiempos exactos de estas pruebas dejarían de ser exactos.
+   */
+  async function esperarEnvio(fetchMock: ReturnType<typeof vi.fn>, n: number) {
+    for (let vuelta = 0; vuelta < 5000 && fetchMock.mock.calls.length < n; vuelta++) {
+      await new Promise<void>((resolver) => setTimeoutReal(resolver, 0));
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(n);
+  }
+
+  beforeEach(async () => {
+    await db.ingresos_pendientes.clear();
+    await db.configuracion.clear();
+    syncService.isSyncing = false;
+    await dbService.guardarSesion(TOKEN_GUARDIA, 'SEGURIDAD');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    // Solo se simulan los temporizadores: IndexedDB falsa necesita el resto del reloj real
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  });
+
+  afterEach(async () => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    await db.ingresos_pendientes.clear();
+    await db.configuracion.clear();
+    syncService.isSyncing = false;
+  });
+
+  it('el tiempo máximo es de 15 s: por encima del p99 de un lote de 200 (8 s) y por debajo del pool del backend (30 s)', () => {
+    expect(TIEMPO_MAXIMO_BULK_SYNC_MS).toBe(15_000);
+    expect(TIEMPO_MAXIMO_BULK_SYNC_MS).toBeGreaterThan(8_000);
+    expect(TIEMPO_MAXIMO_BULK_SYNC_MS).toBeLessThan(30_000);
+  });
+
+  it('el envío lleva una señal de aborto y no se corta antes de tiempo', async () => {
+    await dbService.registrarIngresoManual('11111111', 'Cola', 0, 'Espontaneo', 10);
+    const fetchMock = fetchColgado();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const envio = syncService.sincronizarIngresosPendientes();
+    await esperarEnvio(fetchMock, 1);
+
+    const señal = señalDelEnvio(fetchMock, 1);
+    expect(señal).toBeInstanceOf(AbortSignal);
+
+    await vi.advanceTimersByTimeAsync(TIEMPO_MAXIMO_BULK_SYNC_MS - 1);
+    expect(señal.aborted).toBe(false);
+    expect(syncService.isSyncing).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await envio;
+    expect(señal.aborted).toBe(true);
+  });
+
+  it('con el fetch colgado se aborta a los 15 s, se libera el candado, la cola queda intacta y se agenda el reintento', async () => {
+    await dbService.registrarIngresoManual('22222222', 'Uno', 0, 'Espontaneo', 10);
+    await dbService.registrarIngresoManual('33333333', 'Dos', 1, 'Espontaneo', 20);
+    const antes = (await db.ingresos_pendientes.toArray()).map((p) => p.jti).sort();
+    const fetchMock = fetchColgado();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const envio = syncService.sincronizarIngresosPendientes();
+    await esperarEnvio(fetchMock, 1);
+    expect(syncService.isSyncing).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(TIEMPO_MAXIMO_BULK_SYNC_MS);
+    await envio;
+
+    expect(señalDelEnvio(fetchMock, 1).aborted).toBe(true);
+    expect(syncService.isSyncing).toBe(false);
+
+    const despues = await db.ingresos_pendientes.toArray();
+    expect(despues.map((p) => p.jti).sort()).toEqual(antes);
+    expect(despues.every((p) => p.sincronizado === false)).toBe(true);
+
+    // El reintento queda agendado a los 5 s y reenvía los mismos jti
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(RETRASOS_MS[0]);
+    await esperarEnvio(fetchMock, 2);
+    const { ingresos } = JSON.parse((fetchMock.mock.calls[1][1] as RequestInit).body as string);
+    expect(ingresos.map((i: { jti: string }) => i.jti).sort()).toEqual(antes);
+  });
+
+  it('el aviso de error de un envío cortado dice que se agotó el tiempo', async () => {
+    await dbService.registrarIngresoManual('44444444', 'Aviso', 0, 'Espontaneo', 10);
+    globalThis.fetch = fetchColgado() as unknown as typeof fetch;
+
+    const envio = syncService.sincronizarIngresosPendientes();
+    await esperarEnvio(globalThis.fetch as unknown as ReturnType<typeof vi.fn>, 1);
+    await vi.advanceTimersByTimeAsync(TIEMPO_MAXIMO_BULK_SYNC_MS);
+    await envio;
+
+    const mensajes = vi.mocked(console.error).mock.calls.map((llamada) => String(llamada[1]));
+    expect(mensajes.some((m) => m.includes('Tiempo de espera agotado (15 s)'))).toBe(true);
+  });
+
+  it('respeta la política de reintentos 5 s, 15 s y 45 s, y después pausa con un aviso', async () => {
+    await dbService.registrarIngresoManual('55555555', 'Politica', 0, 'Espontaneo', 10);
+    const fetchMock = fetchColgado();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const avisos: string[] = [];
+    const escuchar = (e: Event) => avisos.push((e as CustomEvent).detail.estado);
+    window.addEventListener('sync-status', escuchar);
+
+    try {
+      const primero = syncService.sincronizarIngresosPendientes();
+      await esperarEnvio(fetchMock, 1);
+      await vi.advanceTimersByTimeAsync(TIEMPO_MAXIMO_BULK_SYNC_MS);
+      await primero;
+
+      let envios = 1;
+      for (const espera of RETRASOS_MS) {
+        // Un milisegundo antes de la espera todavía no se reintentó
+        await vi.advanceTimersByTimeAsync(espera - 1);
+        expect(fetchMock).toHaveBeenCalledTimes(envios);
+
+        await vi.advanceTimersByTimeAsync(1);
+        envios += 1;
+        await esperarEnvio(fetchMock, envios);
+        // Cada intento vuelve a colgarse y vuelve a cortarse a los 15 s
+        await vi.advanceTimersByTimeAsync(TIEMPO_MAXIMO_BULK_SYNC_MS);
+        expect(señalDelEnvio(fetchMock, envios).aborted).toBe(true);
+      }
+
+      // Cuarto envío fallido: no se agenda otro y queda el aviso de pausa
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(avisos).toEqual(['iniciando', 'reintentando', 'reintentando', 'reintentando', 'error']);
+      expect(syncService.isSyncing).toBe(false);
+      expect(await db.ingresos_pendientes.toArray()).toHaveLength(1);
+    } finally {
+      window.removeEventListener('sync-status', escuchar);
+    }
+  });
+
+  it('un envío que responde a tiempo limpia el temporizador y no se aborta después', async () => {
+    await dbService.registrarIngresoManual('66666666', 'A tiempo', 0, 'Espontaneo', 10);
+    const fetchMock = vi.fn().mockImplementation(async (url: string, opciones: RequestInit) => {
+      if (String(url).endsWith('/api/v1/ocupacion')) {
+        return { ok: true, json: async () => ({ ocupacion_actual: 1, capacidad_maxima: 100, buffer_offline: 5 }) };
+      }
+      const { ingresos } = JSON.parse(opciones.body as string) as { ingresos: Array<{ jti: string }> };
+      return { ok: true, json: async () => ({ sincronizados_jti: ingresos.map((i) => i.jti), errores: [] }) };
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await syncService.sincronizarIngresosPendientes();
+
+    const señal = señalDelEnvio(fetchMock, 1);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(TIEMPO_MAXIMO_BULK_SYNC_MS * 2);
+    expect(señal.aborted).toBe(false);
+    expect(syncService.isSyncing).toBe(false);
+    expect((await db.ingresos_pendientes.toArray()).every((p) => p.sincronizado)).toBe(true);
+  });
+
+  it('un 401 también limpia el temporizador y libera el candado', async () => {
+    await dbService.registrarIngresoManual('77777777', 'Vencido', 0, 'Espontaneo', 10);
+    globalThis.fetch = vi.fn().mockResolvedValue({ ok: false, status: 401 }) as unknown as typeof fetch;
+
+    await syncService.sincronizarIngresosPendientes();
+
+    expect(vi.getTimerCount()).toBe(0);
+    expect(syncService.isSyncing).toBe(false);
+    expect(await db.ingresos_pendientes.toArray()).toHaveLength(1);
+  });
+
+  it('un error de red también limpia el temporizador de 15 s (solo queda el reintento agendado)', async () => {
+    await dbService.registrarIngresoManual('88888888', 'Red', 0, 'Espontaneo', 10);
+    globalThis.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch')) as unknown as typeof fetch;
+
+    await syncService.sincronizarIngresosPendientes();
+
+    // Un solo temporizador pendiente: el reintento a los 5 s, no el corte de 15 s
+    expect(vi.getTimerCount()).toBe(1);
+    expect(syncService.isSyncing).toBe(false);
+  });
+
+  it('después de cortar, se puede volver a sincronizar al instante (el candado no queda trabado)', async () => {
+    await dbService.registrarIngresoManual('99999999', 'Otra vez', 0, 'Espontaneo', 10);
+    const colgado = fetchColgado();
+    globalThis.fetch = colgado as unknown as typeof fetch;
+
+    const envio = syncService.sincronizarIngresosPendientes();
+    await esperarEnvio(colgado, 1);
+    await vi.advanceTimersByTimeAsync(TIEMPO_MAXIMO_BULK_SYNC_MS);
+    await envio;
+
+    const sano = vi.fn().mockImplementation(async (url: string, opciones: RequestInit) => {
+      if (String(url).endsWith('/api/v1/ocupacion')) {
+        return { ok: true, json: async () => ({ ocupacion_actual: 1, capacidad_maxima: 100, buffer_offline: 5 }) };
+      }
+      const { ingresos } = JSON.parse(opciones.body as string) as { ingresos: Array<{ jti: string }> };
+      return { ok: true, json: async () => ({ sincronizados_jti: ingresos.map((i) => i.jti), errores: [] }) };
+    });
+    globalThis.fetch = sano as unknown as typeof fetch;
+
+    await syncService.sincronizarIngresosPendientes();
+
+    expect(sano).toHaveBeenCalled();
+    const pendientes = await db.ingresos_pendientes.toArray();
+    expect(pendientes.every((p) => p.sincronizado === true)).toBe(true);
   });
 });
