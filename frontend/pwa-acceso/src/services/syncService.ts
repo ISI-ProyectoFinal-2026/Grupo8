@@ -65,7 +65,48 @@ export const MENSAJE_SESION = 'Iniciá sesión de nuevo para sincronizar. Tus in
  */
 export const CLAVE_ULTIMA_SINCRONIZACION = 'ultima_sincronizacion';
 
+/**
+ * Cuánto espera la tablet la respuesta de bulk-sync antes de cortar el envío (32.3).
+ *
+ * 15 s es más que el p99 esperado de un lote de 200 ingresos tras un corte (8 s), así que no se
+ * aborta un envío válido que el servidor está terminando de confirmar, y es menos que los 30 s
+ * de espera por una conexión del pool del backend, así que la tablet no queda colgada más que
+ * el servidor. Va más alto que los 8 s de las descargas (padrón, descuentos) porque bulk-sync
+ * escribe en la base de datos y esas descargas solo leen.
+ *
+ * Es seguro cortar y reintentar porque bulk-sync es idempotente: si el servidor sí había
+ * confirmado el lote, el reintento con los mismos jti vuelve como "reintento" y no duplica nada.
+ */
+export const TIEMPO_MAXIMO_BULK_SYNC_MS = 15_000;
+
 type Pendiente = Awaited<ReturnType<typeof dbService.obtenerPendientesSincronizacion>>[number];
+
+/**
+ * Envía el lote a bulk-sync con un tiempo máximo de espera. El temporizador cubre el pedido y la
+ * lectura del cuerpo de la respuesta, y se limpia siempre al terminar, haya salido bien o mal.
+ * Si vence, el pedido se aborta y se lanza un error claro para que lo tome la política de reintentos.
+ */
+async function enviarLote(token: string, payload: { ingresos: IngresoPayload[] }) {
+  const control = new AbortController();
+  const temporizador = setTimeout(() => control.abort(), TIEMPO_MAXIMO_BULK_SYNC_MS);
+  try {
+    const response = await fetch(`${API_URL}/api/v1/ingresos/bulk-sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(payload),
+      signal: control.signal,
+    });
+    const data = response.ok ? ((await response.json()) as SyncResponse) : null;
+    return { response, data };
+  } catch (error) {
+    if (control.signal.aborted) {
+      throw new Error(`Tiempo de espera agotado (${TIEMPO_MAXIMO_BULK_SYNC_MS / 1000} s) sin respuesta de bulk-sync`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(temporizador);
+  }
+}
 
 // Arma el ítem que viaja en el lote según sea QR o manual
 const construirIngreso = (p: Pendiente, dispositivoId: string): IngresoPayload => {
@@ -118,7 +159,6 @@ export const syncService = {
         // Nada para enviar: igual se vuelve a leer la ocupación real, que puede haber cambiado
         // por lo que sincronizaron otros guardias o por los egresos que registró el panel
         await this.actualizarOcupacion();
-        this.isSyncing = false;
         return;
       }
 
@@ -126,7 +166,6 @@ export const syncService = {
       // Token de la sesión del guardia, guardado en IndexedDB (28.2); bulk-sync lo exige
       const token = await leerTokenGuardia();
       if (!token) {
-        this.isSyncing = false;
         notificarUI('error', { mensaje: MENSAJE_SESION });
         return;
       }
@@ -142,17 +181,12 @@ export const syncService = {
       const dispositivoId = await obtenerDispositivoId();
       const payload = { ingresos: pendientes.map((p) => construirIngreso(p, dispositivoId)) };
 
-      // 3. Intento de envío al servidor
-      const response = await fetch(`${API_URL}/api/v1/ingresos/bulk-sync`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify(payload),
-      });
+      // 3. Intento de envío al servidor, con tiempo máximo de espera (32.3)
+      const { response, data } = await enviarLote(token, payload);
 
       // Token vencido o sin permiso: reintentar con el mismo token no sirve, así que se pausa
       // el envío y se conserva la cola. Con 401 además se cierra la sesión para pedir un nuevo login.
       if (response.status === 401 || response.status === 403) {
-        this.isSyncing = false;
         // El mensaje viaja con el evento para que el login muestre por qué se cerró la sesión
         if (response.status === 401) {
           window.dispatchEvent(
@@ -168,9 +202,8 @@ export const syncService = {
         return;
       }
 
-      if (!response.ok) throw new Error(`Falla HTTP: ${response.status}`);
+      if (!data) throw new Error(`Falla HTTP: ${response.status}`);
 
-      const data = (await response.json()) as SyncResponse;
       const sincronizados = data.sincronizados_jti ?? [];
       const errores = data.errores ?? [];
 
@@ -196,15 +229,9 @@ export const syncService = {
           mensaje: `${errores.length} registro(s) con errores no se pudieron sincronizar.`,
         });
       }
-
-      this.isSyncing = false;
     } catch (error) {
       const mensaje = error instanceof Error ? error.message : String(error);
       console.error(`[SyncQueue] Falla en intento ${intento}:`, mensaje);
-
-      // SOLUCIÓN AL BUG DE LA ISSUE 8.4:
-      // Liberamos el candado inmediatamente para no bloquear nuevos eventos 'online'
-      this.isSyncing = false;
 
       // 5. Política de Reintentos: Backoff Exponencial (5s -> 15s -> 45s)
       if (intento <= 3) {
@@ -214,6 +241,11 @@ export const syncService = {
       } else {
         notificarUI('error', { mensaje: 'Sincronización pausada. Se reintentará al detectar red.' });
       }
+    } finally {
+      // SOLUCIÓN AL BUG DE LA ISSUE 8.4 (ampliada en la 32.3): el candado se libera siempre, salga
+      // como salga el envío (éxito, 401, error de red o tiempo agotado), para no bloquear nuevos
+      // eventos 'online'. Se libera antes de que corra el reintento agendado, que es asíncrono.
+      this.isSyncing = false;
     }
   },
 
