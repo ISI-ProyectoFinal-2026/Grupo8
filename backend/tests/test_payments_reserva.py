@@ -8,9 +8,10 @@ from fastapi.testclient import TestClient
 import api.payments as payments_module
 from core.config import settings
 from core.database import Base, SessionLocal, engine
+from core.dependencies import get_current_user
 from main import app
 from models.reserva import Reserva, EstadoPagoEnum, EstadoReservaEnum
-from models.user import User
+from models.user import RoleEnum, User
 from services.payment_service import payment_service
 
 Base.metadata.create_all(bind=engine)
@@ -29,6 +30,8 @@ class MercadoPagoFalso:
         self.reserva_id = reserva_id
         self.resultados_busqueda = resultados_busqueda or []
         self.preferencia = None
+        # Cuántas veces se consultó el pago: una consulta rechazada por permisos no debe llegar a Mercado Pago
+        self.consultas = 0
 
     def payment(self):
         return self
@@ -47,6 +50,7 @@ class MercadoPagoFalso:
         }
 
     def search(self, filtros):
+        self.consultas += 1
         return {"response": {"results": self.resultados_busqueda}}
 
     def create(self, datos):
@@ -331,3 +335,107 @@ def test_reconciliar_pago_aprobado_confirma_la_reserva(monkeypatch, reserva_pend
     assert response.status_code == 200
     assert response.json()["status"] == "reconciliado"
     assert _estados(reserva_pendiente) == (EstadoPagoEnum.PAGADO, EstadoReservaEnum.CONFIRMADA)
+
+
+# ---------- Reconciliación: quién puede pedirla y qué se revela (32.1) ----------
+
+@pytest.fixture
+def sesion_como():
+    """Hace que get_current_user devuelva al usuario indicado y restaura el reemplazo previo al terminar."""
+    previo = app.dependency_overrides.get(get_current_user)
+
+    def _iniciar(usuario_id, rol=RoleEnum.CLIENTE):
+        app.dependency_overrides[get_current_user] = lambda: User(
+            id=usuario_id, email=f"{uuid.uuid4().hex[:8]}@grupo8.com", rol=rol
+        )
+
+    yield _iniciar
+    if previo is None:
+        app.dependency_overrides.pop(get_current_user, None)
+    else:
+        app.dependency_overrides[get_current_user] = previo
+
+
+def _duenio_de(reserva_id):
+    db = SessionLocal()
+    try:
+        return db.query(Reserva).filter(Reserva.id == reserva_id).first().user_id
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize(
+    "reserva_id",
+    [
+        "no-es-un-uuid",
+        "123",
+        "00000000-0000-0000-0000-00000000000",  # le falta un carácter
+        "zzzzzzzz-zzzz-zzzz-zzzz-zzzzzzzzzzzz",
+    ],
+)
+def test_reconciliar_un_id_que_no_es_uuid_devuelve_422_y_no_consulta_a_mercado_pago(
+    reserva_id, monkeypatch, como_admin
+):
+    mp = MercadoPagoFalso()
+    monkeypatch.setattr(payment_service, "mp", mp)
+
+    response = client.get(f"/api/payments/reconcile/{reserva_id}")
+
+    assert response.status_code == 422
+    assert mp.consultas == 0
+
+
+def test_reconciliar_una_reserva_ajena_responde_igual_que_una_inexistente(
+    monkeypatch, reserva_pendiente, sesion_como
+):
+    mp = MercadoPagoFalso(resultados_busqueda=[{"id": 99, "status": "approved", "transaction_amount": 15000.0}])
+    monkeypatch.setattr(payment_service, "mp", mp)
+    sesion_como(uuid.uuid4())  # otro cliente: no es el dueño de reserva_pendiente
+
+    ajena = client.get(f"/api/payments/reconcile/{reserva_pendiente}")
+    inexistente = client.get(f"/api/payments/reconcile/{uuid.uuid4()}")
+
+    # Mismo código y mismo cuerpo: desde afuera no se distingue una de otra
+    assert ajena.status_code == 404
+    assert inexistente.status_code == 404
+    assert ajena.json() == inexistente.json()
+    # Y la reserva ajena no se tocó, aunque Mercado Pago tuviera un pago aprobado
+    assert mp.consultas == 0
+    assert _estados(reserva_pendiente) == (EstadoPagoEnum.PENDIENTE, EstadoReservaEnum.PENDIENTE)
+
+
+def test_el_duenio_puede_reconciliar_su_propia_reserva(monkeypatch, reserva_pendiente, sesion_como):
+    monkeypatch.setattr(
+        payment_service, "mp",
+        MercadoPagoFalso(resultados_busqueda=[{"id": 99, "status": "approved", "transaction_amount": 15000.0}]),
+    )
+    sesion_como(_duenio_de(reserva_pendiente))
+
+    response = client.get(f"/api/payments/reconcile/{reserva_pendiente}")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "reconciliado"
+    assert _estados(reserva_pendiente) == (EstadoPagoEnum.PAGADO, EstadoReservaEnum.CONFIRMADA)
+
+
+def test_un_admin_puede_reconciliar_la_reserva_de_otro_usuario(monkeypatch, reserva_pendiente, sesion_como):
+    monkeypatch.setattr(
+        payment_service, "mp",
+        MercadoPagoFalso(resultados_busqueda=[{"id": 99, "status": "approved", "transaction_amount": 15000.0}]),
+    )
+    sesion_como(uuid.uuid4(), RoleEnum.ADMIN)
+
+    response = client.get(f"/api/payments/reconcile/{reserva_pendiente}")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "reconciliado"
+
+
+def test_un_admin_recibe_404_si_la_reserva_no_existe(monkeypatch, como_admin):
+    mp = MercadoPagoFalso()
+    monkeypatch.setattr(payment_service, "mp", mp)
+
+    response = client.get(f"/api/payments/reconcile/{uuid.uuid4()}")
+
+    assert response.status_code == 404
+    assert mp.consultas == 0

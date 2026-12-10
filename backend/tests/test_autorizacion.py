@@ -1,3 +1,4 @@
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Iterator, Optional
@@ -110,6 +111,58 @@ def test_rol_incorrecto_da_403(ruta, rol, ids):
 @pytest.mark.parametrize("ruta", RUTAS_ADMIN)
 def test_administrador_da_200(ruta, ids):
     assert client.get(ruta, headers=_headers(_token(ids["ADMIN"]))).status_code == 200
+
+
+# --- Inventario: toda ruta /admin exige sesión y rol ADMIN ---
+
+_METODOS_HTTP = ("get", "post", "put", "patch", "delete")
+
+
+def _operaciones_admin() -> list:
+    """
+    (método, ruta) de cada operación publicada bajo /admin, leída del esquema OpenAPI de la app.
+    No hay lista que mantener: una ruta /admin nueva entra sola al inventario y, si se olvidó
+    de pedir el rol ADMIN, las pruebas de abajo fallan.
+    """
+    operaciones = []
+    for ruta, metodos in app.openapi()["paths"].items():
+        if "/admin" not in ruta:
+            continue
+        operaciones.extend((metodo.upper(), ruta) for metodo in metodos if metodo in _METODOS_HTTP)
+    return sorted(operaciones)
+
+
+OPERACIONES_ADMIN = _operaciones_admin()
+
+
+def _url_con_ids_al_azar(ruta: str) -> str:
+    """Reemplaza cada parámetro de la ruta ({socio_id}, etc.) por un UUID que no existe."""
+    return re.sub(r"\{[^}]+\}", lambda _: str(uuid.uuid4()), ruta)
+
+
+def test_el_inventario_de_rutas_admin_no_esta_vacio():
+    # Si el filtro dejara de encontrar rutas, las pruebas de abajo pasarían sin probar nada
+    assert len(OPERACIONES_ADMIN) >= 10
+
+
+@pytest.mark.parametrize("metodo, ruta", OPERACIONES_ADMIN)
+def test_toda_ruta_admin_sin_sesion_da_401(metodo, ruta):
+    assert client.request(metodo, _url_con_ids_al_azar(ruta)).status_code == 401
+
+
+@pytest.mark.parametrize("rol", ["SEGURIDAD", "CLIENTE"])
+@pytest.mark.parametrize("metodo, ruta", OPERACIONES_ADMIN)
+def test_toda_ruta_admin_con_otro_rol_da_403(metodo, ruta, rol, ids):
+    # Sin cuerpo ni parámetros válidos: el permiso se revisa antes que los datos, así que responde 403 y no 422
+    response = client.request(metodo, _url_con_ids_al_azar(ruta), headers=_headers(_token(ids[rol])))
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize("metodo, ruta", OPERACIONES_ADMIN)
+def test_toda_ruta_admin_deja_pasar_al_administrador(metodo, ruta, ids):
+    # Alcanza con que no lo frene el permiso; con ids inventados y sin cuerpo responde 404 o 422, sin guardar nada
+    response = client.request(metodo, _url_con_ids_al_azar(ruta), headers=_headers(_token(ids["ADMIN"])))
+    assert response.status_code not in (401, 403)
 
 
 # --- bulk-sync: solo el guardia ---

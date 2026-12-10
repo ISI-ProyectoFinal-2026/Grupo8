@@ -66,6 +66,7 @@ async function abrir(ruta: string, rol?: string, exp?: number) {
 const formularioLogin = () => screen.queryByLabelText(/dni o email/i);
 const pantallaAcceso = () => screen.queryByText('Pantalla de control de acceso');
 const tituloPerfil = () => screen.queryByRole('heading', { level: 1, name: /mi perfil/i });
+const tituloMisReservas = () => screen.queryByRole('heading', { level: 1, name: /mis reservas/i });
 const avisoSoloSocios = () => screen.findByRole('heading', { name: /solo para socios/i });
 const accesoDenegado = () => screen.queryByRole('heading', { level: 1, name: /acceso denegado/i });
 
@@ -257,5 +258,17 @@ describe('Rutas protegidas por rol', () => {
 
     await waitFor(() => expect(accesoDenegado()).toBeTruthy());
     expect(tituloPerfil()).toBeNull();
+  });
+
+  it.each(['SEGURIDAD', 'ADMIN'])('el rol %s no entra a /mis-reservas y ve acceso denegado', async (rol) => {
+    simularBackend(SOCIO);
+
+    await abrir('/mis-reservas', rol);
+
+    await waitFor(() => expect(accesoDenegado()).toBeTruthy());
+    expect(tituloMisReservas()).toBeNull();
+    // La pantalla ni siquiera pide las reservas: el rol se frena antes de llegar al servidor
+    const direcciones = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+    expect(direcciones.some((url) => url.includes('/reservas/mias'))).toBe(false);
   });
 });
