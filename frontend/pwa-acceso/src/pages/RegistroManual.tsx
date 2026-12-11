@@ -855,7 +855,7 @@ export default function RegistroManual() {
             {pedirEdades && sinSocio > 0 && (
               <div className="space-y-2">
                 <p className="text-sm text-muted-foreground">
-                  ¿Cuántas personas hay de esta de edad? No cuentes a
+                  ¿Cuántas personas hay de esta edad? No cuentes a
                   los socios que ya cargaste. Descuentos no apilables.
                 </p>
                 {tramosEdad.map((d) => (
