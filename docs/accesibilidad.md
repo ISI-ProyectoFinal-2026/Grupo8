@@ -104,3 +104,23 @@ La PWA se usa al aire libre y con apuro: además de WCAG, mantiene los botones g
 | 28.3 Cerrar sesión | 2.4.3 Orden del foco, 4.1.2 | El diálogo de confirmación (Radix) mantiene el foco adentro, lo empieza en "Cancelar" y lo devuelve al botón al cerrarse |
 | 28.3 Cerrar sesión | 4.1.2, 1.4.1 Uso del color | Sin conexión, el botón usa `aria-disabled` y no `disabled`, así sigue en el orden de Tab y el lector de pantalla lo anuncia. El motivo está siempre a la vista, con ícono y texto y no solo color |
 | 28.5 Monto | 1.3.1 y 3.3.2 Etiquetas, 3.3.1 Errores | El campo conserva su `<label htmlFor>` y acepta `aria-invalid`, `aria-describedby` y el mensaje de error con `ErrorDeCampo`. Es `type="text"` con `inputMode="decimal"`: teclado numérico en el celular sin los problemas de `type="number"` |
+
+---
+
+## Ajustes posteriores (Issue 30)
+
+| Sub-issue | Pauta | Cómo se cumple |
+|---|---|---|
+| 30.1 Sin conexión | 4.1.3 Mensajes de estado, 1.4.1 Uso del color | "Sin conexión" se anuncia con `role="status"` en el escáner y en el monitor del panel. El aviso no depende del color (caja ámbar): lleva texto que explica qué pasa y qué se puede seguir haciendo |
+| 30.2 Sincronizar ahora | 4.1.2, 3.3.2 | Con la cola vacía el botón sigue disponible y una nota asociada con `aria-describedby` explica que igual se lee la ocupación real. Sin conexión sigue con `aria-disabled` y su motivo |
+| 30.4 Resolver incidente | 1.3.1 Información y relaciones, 2.4.3 Orden del foco | Las tres opciones son botones de opción dentro de un `fieldset` con `legend` ("¿A quién se admite?"). Ninguna viene marcada de antemano. Al abrir la confirmación el foco va a la primera opción y, si se cancela, vuelve a "Resolver incidente" |
+| 30.5 Historial de incidentes | 1.3.1, 3.3.1 Errores, 3.3.2 Etiquetas | El formulario de filtros tiene nombre accesible y etiquetas visibles. El error de un rango invertido queda asociado a los campos con `aria-describedby` y `aria-invalid`. Cada incidente tiene nombre accesible (`aria-labelledby`) y sus escaneos son una lista ordenada. La paginación es una `nav` con nombre. Los estados de carga, vacío y error usan `role="status"` o `role="alert"`. axe la revisa desde la 30.5 |
+| 30.6 Detalle de un ingreso | 2.4.6 Encabezados y etiquetas, 2.4.3 Orden del foco, 1.4.1 | Cada botón "Ver detalle" tiene un nombre propio ("Ver detalle del ingreso de Marta Díaz de las 12:10"), así una lista de botones iguales no confunde al lector de pantalla. El diálogo (Radix) mantiene el foco adentro, se cierra con Escape y lo devuelve al botón. Los datos faltantes se dicen con texto ("Sin cobro registrado"), no con celdas vacías, y "No admitido" va en texto y no solo en color |
+
+### Diferencias que quedan
+
+| Pantalla | Diferencia | Motivo |
+|---|---|---|
+| Alertas | Sigue con estilos sueltos, sin el estilo común de la 24.5 (el Historial de incidentes sí lo usa) | Se corrigieron el contraste y el foco; unificar el estilo es una tarea aparte |
+| Historial de ingresos | La tabla quedó con 11 columnas y scroll horizontal en pantallas chicas | Los datos de la 30.6 se muestran todos en la fila; si molesta, se pueden pasar algunos solo al detalle |
+| Detalle de un ingreso | El diálogo abierto no tiene prueba de axe | Necesita datos cargados en el historial. Se revisa a mano (ver `testing_guide.md`, sección 2.10) |
