@@ -88,7 +88,7 @@ Un QR solo vale durante la estadía de la reserva, desde el día de ingreso hast
 
 ### 2.4. Ingresos Manuales y Control de Aforo
 
-La PWA incluye un tablero que muestra en tiempo real cuántas personas han ingresado.
+La PWA incluye un tablero con la ocupación del camping y los lugares disponibles.
 Desde "Registro manual", en la barra inferior, el guardia registra ingresos espontáneos (personas sin reserva previa) o gestiona contingencias. Al guardar se muestra "Ingreso registrado" con el ID local del ingreso; "Aceptar" vuelve al escáner. Todo funciona sin conexión: el ingreso queda en el celular y se envía cuando vuelve la señal.
 
 **Manual con reserva.** Se elige "Manual con Reserva", se completan el DNI y el nombre del visitante y se pega el código de la reserva (el texto del QR). El código se verifica en el celular, sin Internet. Si es de otro día, está vencido, fue modificado o la reserva está cancelada, se avisa y no se guarda; si la reserva ya ingresó, se muestra "Esta reserva ya ingresó". La cantidad de personas la define la reserva.
@@ -113,6 +113,8 @@ Desde "Registro manual", en la barra inferior, el guardia registra ingresos espo
 En los tres últimos casos el guardia puede marcar "Aplicar el descuento de todas formas". Sin conexión, o con un padrón de más de un día, se avisa que la copia puede estar desactualizada: si el visitante dice ser socio y no figura, se revisa en el listado de socios del panel. Dos personas no pueden cargar el mismo DNI.
 El sistema evalúa la capacidad máxima localmente y, si el camping se llena, desactiva automáticamente el botón de escaneo para evitar la sobreventa de lugares.
 
+**Ocupación en el escáner.** El número que se ve en el escáner es la ocupación real del camping, la que tomó el celular en su última sincronización más los ingresos que el guardia fue registrando desde entonces. Sin conexión, esa cuenta puede estar desactualizada (no incluye lo que registraron los otros guardias ni los egresos del panel), así que el escáner **no muestra ningún número**: dice "Sin conexión" y aclara que se puede seguir registrando ingresos. El botón de escaneo sigue funcionando, y el cupo se sigue controlando con la última cuenta guardada. Al volver Internet, la ocupación vuelve a mostrarse sola.
+
 ### 2.5. Sincronización Automática
 
 Cada ingreso validado sin internet se guarda de manera segura en el almacenamiento interno del dispositivo móvil.
@@ -120,7 +122,7 @@ Tan pronto como el teléfono recupere la señal de internet, la aplicación envi
 El guardia puede observar este proceso a través de indicadores visuales en la interfaz que cambian de "Sincronizando" a "Datos Actualizados", sin que esto interrumpa su capacidad para seguir escaneando.
 
 * **Historial:** los últimos 50 ingresos de ese celular, del más nuevo al más viejo, con reserva (o "Ingreso manual"), hora, personas y estado: "Pendiente" o "Sincronizado".
-* **Sincronización:** conexión, hora de la última sincronización, pendientes y el botón "Sincronizar ahora". Sin conexión o sin pendientes el botón no se puede usar, y la pantalla dice por qué.
+* **Sincronización:** conexión, hora de la última sincronización, pendientes y el botón "Sincronizar ahora". Sin conexión el botón no se puede usar, y la pantalla dice por qué. Con conexión se puede usar siempre: envía lo pendiente y, aunque no haya nada para enviar, vuelve a leer la ocupación real ("Listo: la ocupación está actualizada."). La ocupación real también se toma sola al abrir la app, después de cada envío y al volver Internet.
 * **Sesión vencida:** si al sincronizar la sesión ya no es válida, la app vuelve al inicio de sesión con el aviso "Iniciá sesión de nuevo para sincronizar". Los ingresos siguen guardados en el celular y se envían después de entrar.
 
 ## 3. Panel de Administración
@@ -134,7 +136,8 @@ El panel se puede instalar como una app aparte ("Qamp Admin"): con el panel abie
 La pantalla de Inicio muestra cuántas personas hay dentro del camping sobre la capacidad máxima y el porcentaje que representan.
 La barra cambia de color según el nivel: verde (ocupación normal, menos del 70 %), amarillo (alta, desde el 70 %) y rojo (crítica, desde el 90 %).
 El tramo rayado al final de la barra indica el buffer offline: los lugares que no se venden online y quedan para los ingresos en la puerta.
-El monitor se actualiza solo cada 30 segundos. Los ingresos que los guardias registran sin conexión se suman recién cuando sincronizan, por lo que el valor puede ir levemente atrasado.
+El monitor se actualiza solo cada 30 segundos. Los ingresos que los guardias registran sin conexión se suman recién cuando sincronizan, por lo que el valor puede ir levemente atrasado. Los ingresos que un administrador decidió no admitir al resolver un QR duplicado (ver sección 3.6) no se cuentan.
+Si el panel se queda sin Internet, el monitor muestra "Sin conexión" en lugar de un número: ni el último valor ni un 0, porque no serían la ocupación real. Se vuelve a mostrar solo cuando vuelve la conexión.
 
 Arriba del monitor, un aviso indica si hay incidentes de acceso sin resolver (QR clonados), con un acceso directo a "Alertas".
 
@@ -172,17 +175,40 @@ La sección "Socios" muestra el padrón con el estado de cada socio: Vigente, Ve
 
 ### 3.6. Alertas de Clonación
 
-Si dos guardias registraron el mismo QR desde celulares distintos, la reserva queda en alerta y aparece en "Alertas" con el titular y cuándo se detectó. Las dos personas ya entraron: el sistema no expulsa a nadie, solo avisa.
+Si dos guardias registraron el mismo QR desde celulares distintos, la reserva queda en alerta y aparece en "Alertas" con el titular y cuándo se detectó. El sistema no expulsa a nadie ni decide solo: avisa y espera que el administrador revise.
 
-Después de revisar el caso, el administrador aprieta "Resolver incidente" (puede dejar una nota). La reserva vuelve al estado que tenía, o queda confirmada si el pago entró mientras estaba en alerta, y queda registrado quién la resolvió y cuándo.
+Cada incidente lista todos los escaneos de ese QR, ordenados por la hora en que se escanearon (no la de sincronización): si fue el que entró o uno rechazado, a qué hora, desde qué celular (por ejemplo "Dispositivo 9f8e7d6c", o "Dispositivo desconocido" en ingresos viejos) y cuántas personas declaraba. Con eso el administrador puede comparar la hora real de cada escaneo con lo que cuenten los guardias.
 
-### 3.7. Historial de Ingresos
+Después de revisar el caso, el administrador aprieta "Resolver incidente" y elige una de tres opciones (no viene ninguna marcada de antemano):
 
-La sección "Historial de ingresos" lista los ingresos al camping de todos los guardias, los más nuevos primero, de a 20 por página: hora de escaneo (de Buenos Aires), reserva o "Manual", personas, socio o visitante, tipo de ingreso (web o manual) y, en los manuales, la forma de pago. Si el guardia aplicó el descuento de socio a un DNI que al sincronizar no resultó ser de un socio vigente, el ingreso muestra "Socio no válido" con el detalle de cada DNI (por ejemplo "DNI 30123456: cuota vencida"); el ingreso se guarda igual, la etiqueta es para revisarlo. Muestra hoy por defecto; con "Desde" y "Hasta" se elige un día o un período de hasta 92 días.
+* **Admitir todos los ingresos:** los dos escaneos eran válidos (por ejemplo, el titular y un acompañante con el mismo QR). Cada intento rechazado pasa a ser un ingreso y suma a la ocupación.
+* **Admitir solo uno:** se elige cuál. Solo ese cuenta en la ocupación; los demás quedan registrados sin contar.
+* **No admitir a ninguno:** nadie cuenta. El ingreso que había entrado se conserva en el historial, marcado como no admitido.
 
-Los ingresos que un guardia registró sin conexión aparecen recién cuando su celular se sincroniza. Los intentos rechazados por QR clonado no figuran: se ven en "Alertas".
+Puede dejar una nota (hasta 500 caracteres). La ocupación se recalcula enseguida con las personas admitidas. La reserva vuelve al estado que tenía, o queda confirmada si el pago entró mientras estaba en alerta, y queda registrado quién la resolvió, cuándo y qué decidió. Nunca se borra ningún escaneo. Si otro administrador resolvió el incidente antes, el sistema avisa y actualiza el listado.
 
-### 3.8. Configuración del Camping
+### 3.7. Historial de Incidentes
+
+La sección "Historial de incidentes" lista todos los incidentes de QR duplicado, los pendientes y los ya resueltos, de a 20 por página y del más nuevo al más viejo. Cada uno muestra la reserva y el titular, el estado, cuándo se detectó, y los escaneos con su hora, su celular, las personas y el resultado (admitido o no admitido). En los resueltos se ve además quién lo resolvió, cuándo, qué decidió y la nota.
+
+* **Filtrar:** por estado (todos, pendientes o resueltos) y por fecha de detección, con "Desde" y "Hasta" (se puede usar uno solo; los días son de Buenos Aires). "Limpiar filtros" vuelve a mostrar todo.
+* Los incidentes resueltos antes de que el sistema guardara la fecha de detección no figuran cuando se filtra por fechas, pero sí sin filtros.
+* La pantalla es solo de consulta: para resolver un incidente pendiente se va a "Alertas".
+
+### 3.8. Historial de Ingresos
+
+La sección "Historial de ingresos" lista los ingresos al camping de todos los guardias, los más nuevos primero, de a 20 por página: hora de escaneo (de Buenos Aires), reserva o "Manual", titular, personas, tipo de reserva, monto cobrado, socio o visitante, tipo de ingreso (web o manual) y, en los manuales, la forma de pago. Si el guardia aplicó el descuento de socio a un DNI que al sincronizar no resultó ser de un socio vigente, el ingreso muestra "Socio no válido" con el detalle de cada DNI (por ejemplo "DNI 30123456: cuota vencida"); el ingreso se guarda igual, la etiqueta es para revisarlo. Muestra hoy por defecto; con "Desde" y "Hasta" se elige un día o un período de hasta 92 días.
+
+Cada fila tiene un botón "Ver detalle" que abre una ventana con todos los datos del ingreso: hora, titular, DNI, personas, tipo de cliente y de reserva, monto cobrado, forma de pago (en los manuales), el celular donde se registró y si fue admitido. En los ingresos web, "Ver reserva completa" abre el detalle de la reserva.
+
+* **Titular y DNI:** en un ingreso web son los de la reserva; en uno manual, el nombre y el DNI que cargó el guardia. Si no hay dato (ingresos viejos) se ve "Sin nombre".
+* **Monto cobrado:** en un ingreso manual es lo que anotó el guardia. En uno web es lo que Mercado Pago cobró por la reserva (pagos aprobados menos lo devuelto), así que si una reserva tiene varios ingresos, todas sus filas muestran el mismo monto. Sin cobro registrado se ve "—".
+* **Tipo de reserva:** los ingresos manuales no tienen reserva, por eso muestran "—".
+* **No admitido:** un ingreso que el administrador decidió no admitir al resolver un QR duplicado se conserva en el historial con esa marca, y no cuenta en la ocupación.
+
+Los ingresos que un guardia registró sin conexión aparecen recién cuando su celular se sincroniza. Un intento rechazado por QR clonado no figura mientras el incidente está pendiente (se ve en "Alertas"); si el administrador lo admite, pasa a aparecer como un ingreso más.
+
+### 3.9. Configuración del Camping
 
 En "Configuración", el apartado "Cupo y reservas" define tres valores:
 

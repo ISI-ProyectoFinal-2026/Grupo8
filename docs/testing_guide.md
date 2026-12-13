@@ -71,6 +71,18 @@ El backend implementa una suite de pruebas automatizadas utilizando `pytest` jun
 * **`tests/test_ingresos_vigencia.py`:** `bulk-sync` acepta un QR escaneado dentro de la estadía de la reserva (con los dos extremos incluidos) y rechaza el de antes del ingreso o después del egreso, también en el manual con reserva. La estadía de las pruebas es de diciembre de 2099, para comprobar que se compara contra el día del escaneo (`fecha_escaneo`) y no contra la fecha de hoy. Cubre además que el rechazo no deja rastro ni pone la reserva en alerta, que el motivo dice el día escaneado y la estadía, que no frena al resto del lote, que reenviar un ingreso ya aceptado no se vuelve a validar y que el manual sin reserva no se ve afectado. Se ejecuta con `pipenv run pytest tests/test_ingresos_vigencia.py` desde `backend/`.
 * **`security/test_security_service.py`:** el QR emitido lleva `dat` y `egr`, `egr` es obligatorio y un QR de un solo día puede tener el mismo valor en ambos.
 
+### 1.10. Ocupación, Incidentes e Historial (Issue 30)
+
+Se ejecutan desde `backend/`: `pipenv run pytest tests/test_ingresos_clonacion.py tests/test_ocupacion_api.py tests/test_admin_ingresos_api.py`.
+
+* **30.2, `tests/test_ocupacion_api.py`:** el guardia (`SEGURIDAD`) puede consultar la ocupación, el cliente recibe 403, y lo que un guardia sincroniza aparece en la ocupación que ve el panel.
+* **30.3 a 30.5, `tests/test_ingresos_clonacion.py`:**
+  * *Intentos:* cada escaneo trae su hora real y su dispositivo; se ordenan por hora de escaneo y no de llegada, con el aceptado primero en un empate; un intento sin dispositivo no rompe el listado; cada incidente trae solo los intentos de su reserva, también cuando la misma reserva vuelve a entrar en alerta.
+  * *Decisiones:* admitir ambos suma las personas de los dos; admitir solo el original deja la ocupación igual; admitir solo el clon resta el original y suma el clon; admitir ninguno resta y conserva el registro. Queda la auditoría (quién, cuándo y qué decidió), un conflicto viejo sin cantidad cuenta como 1, y un segundo incidente no vuelve a decidir los intentos del primero.
+  * *Validaciones:* 422 sin decisión, con `uno` sin intento, con un intento enviado junto a `ambos` o `ninguno` y con un intento de otra reserva (sin cambiar nada); el reintento de un ingreso no admitido sigue siendo un reintento.
+  * *Historial:* 401 y 403, pendientes y resueltos con sus datos, cada intento vinculado a su resolución, filtro por estado (422 si es desconocido), filtro por fechas con el día de Buenos Aires y los dos extremos incluidos, 422 si `desde` es posterior a `hasta`, orden del más nuevo al más viejo y paginación con un total que no depende de la página.
+* **30.6, `tests/test_admin_ingresos_api.py`:** titular, tipo de reserva y DNI de un ingreso web; que el monto cobrado no cuente pagos sin aprobar y reste lo devuelto (es la prueba que falla si se quita ese filtro); reservas sin pagos o sin tipo; que no se sumen pagos de otra reserva; nombre, DNI, forma de pago y monto de un manual; manual sin nombre; `admitido = false`; y varios ingresos de la misma reserva con el mismo monto.
+
 ## 2. Pruebas de Frontend (`vitest`)
 
 La PWA emplea `vitest` para ejecutar pruebas unitarias y de integración que validan el comportamiento desconectado de la red, la criptografía en el navegador y el motor transaccional local.
@@ -160,6 +172,25 @@ Se ejecutan desde `frontend/pwa-acceso`: `npx vitest run <archivo>`.
 3. *Monto guardado:* con la red cortada, guardar un ingreso manual y en DevTools, Application, IndexedDB, `ingresos_pendientes`, comprobar que `monto_cobrado` es un número (`100000.5`).
 4. *Cerrar sesión:* con conexión, "Cerrar sesión" pide confirmación. Sin conexión, el botón no cierra y el cartel lo explica.
 5. *Sesión guardada:* iniciar sesión como guardia, cerrar la pestaña, cortar la red y abrir `/acceso`: la app abre sin pedir usuario.
+
+### 2.10. Ocupación, Incidentes e Historial (Issue 30)
+
+Se ejecutan desde `frontend/pwa-acceso`: `npx vitest run <archivo>`.
+
+* **30.1, `src/pages/ControlAcceso.test.tsx` y `src/pages/admin/Inicio.test.tsx`:** sin Internet el escáner dice "Sin conexión" y no muestra porcentaje ni lugares; el primer arranque sin capacidad guardada lo avisa; con el camping lleno el botón sigue bloqueado; al volver la conexión se muestra la ocupación. En el panel, el monitor oculta el valor apenas el navegador avisa que no hay red, no muestra uno viejo al volver y se recupera solo si el servidor no responde.
+* **30.2:** `src/services/syncService.test.ts` (el contador local se reemplaza por la ocupación real y se le suma lo que sigue en la cola; con la cola vacía igual la lee; una respuesta inválida no pisa el contador; sin sesión no consulta; un 401 cierra la sesión; `sincronizarAhora`), `src/services/dbService.test.ts` (la transacción que suma las personas pendientes, con un ingreso viejo sin cantidad contado como 1), `src/pages/EstadoSincronizacion.test.tsx` (sin pendientes el botón sigue habilitado y explica por qué) y `src/components/layout/LayoutAcceso.test.tsx` (al abrir con conexión sincroniza y toma la ocupación; sin conexión no lo intenta).
+* **30.3 y 30.4, `src/pages/admin/Alertas.test.tsx`, `BannerAlertas.test.tsx` y `src/services/alertasService.test.ts`:** cada escaneo con su hora real, su dispositivo y sus personas; "Dispositivo desconocido" y "sin hora" sin inventar datos; las tres opciones sin ninguna marcada de antemano; el foco en la primera opción; que cada opción mande la decisión correcta (`ambos`, `uno` con el id del intento, `ninguno` sin intento); que los intentos ya descartados no se ofrezcan; y que ante un error del servidor la elección se conserve para reintentar.
+* **30.5, `src/pages/admin/HistorialIncidentes.test.tsx` y `AdminRoutes.test.tsx`:** pendientes y resueltos con sus datos; filtros por estado y fecha (también con una sola fecha); el error de un rango invertido sin hacer ninguna consulta; "Limpiar filtros"; los estados de carga, error con "Reintentar" y vacío (con y sin filtros); paginación que conserva los filtros; singular y plural del contador; y los nombres accesibles del formulario, los campos y la lista.
+* **30.6, `src/pages/admin/HistorialIngresos.test.tsx`:** las columnas nuevas de un ingreso web y de uno manual; un nombre accesible distinto para cada botón "Ver detalle"; el diálogo con todos los datos; los textos de datos vacíos ("Sin cobro registrado"); la marca de "No admitido"; que el diálogo se cierre con "Cerrar" y con Escape devolviendo el foco al botón; y "Ver reserva completa".
+* **Qué no cubren:** las pruebas automáticas no usan un navegador real. Para el diálogo de detalle abierto y las pantallas de incidentes con datos conviene una revisión manual con la guía de abajo.
+
+**Verificación manual (QA):**
+
+1. *Ocupación sin Internet:* con la PWA del guardia abierta, cortar la red (DevTools, Network, Offline): el escáner pasa a "Sin conexión" sin números, y al volver la red muestra la ocupación sola.
+2. *Ocupación real:* sincronizar desde dos celulares (o dos perfiles) y apretar "Sincronizar ahora" sin pendientes: el contador coincide con el monitor del panel.
+3. *Incidente:* sincronizar el mismo QR desde dos dispositivos. En "Alertas" deben verse los dos escaneos con su hora y su celular. Probar las tres decisiones en incidentes distintos y comprobar que el monitor de ocupación cambia como corresponde.
+4. *Historial de incidentes:* el incidente resuelto aparece con su decisión y quién lo resolvió; filtrar por estado y por fecha.
+5. *Historial de ingresos:* abrir "Ver detalle" con el mouse y con el teclado (Enter, y Escape para cerrar), en un ingreso web y en uno manual.
 
 ## 3. Pruebas End-to-End (E2E) y Dispositivos Reales
 
@@ -350,7 +381,7 @@ Desde la 27.2 la prueba también revisa Disponibilidad, Reservas con los errores
 * Al enviar la reserva con errores, el foco va al primer campo con error y el campo tiene su error como descripción accesible.
 * El diálogo de cancelación se abre con Enter, Tab no saca el foco del diálogo y Esc lo cierra devolviendo el foco al botón "Cancelar".
 
-Desde la 27.3 también revisa las secciones del panel (Socios, Egresos, Descuentos, Tipos de reserva, Configuración, Alertas, el formulario de socios con errores y el login del panel) y suma tres pruebas de teclado del panel:
+Desde la 27.3 también revisa las secciones del panel (Socios, Egresos, Descuentos, Tipos de reserva, Configuración, Alertas, el formulario de socios con errores y el login del panel; desde la 30.5, también Historial de incidentes) y suma tres pruebas de teclado del panel:
 
 * "Saltar al contenido" deja atrás el menú lateral.
 * "Ver detalle" abre la reserva en una ventana con el foco adentro, y Esc la cierra devolviendo el foco al botón.

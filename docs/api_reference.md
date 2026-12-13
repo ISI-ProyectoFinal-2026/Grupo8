@@ -237,7 +237,7 @@ Todos son solo para `ADMIN`: sin token devuelven 401 y con otro rol, 403. Las ho
 * **Descripción:** Personas dentro del camping, capacidad máxima y buffer offline. Lo consume el monitor del inicio del panel.
 * **Permisos:** `ADMIN` y `SEGURIDAD` (Issue 30.2). La PWA del guardia la pide después de sincronizar para reemplazar su contador local por la ocupación real. Con rol `CLIENTE` devuelve 403.
 * **Cálculo:** Personas de todos los ingresos aceptados menos personas egresadas. Cuenta todos los movimientos y no solo los del día, porque hay estadías de varias noches. Nunca es negativa.
-* **Qué no suma:** Los QR clonados, que quedan en `conflictos_sincronizacion` y nunca llegan a `ingresos_fisicos`.
+* **Qué no suma:** Los QR clonados mientras el incidente está pendiente (quedan en `conflictos_sincronizacion`) ni los ingresos que un administrador decidió no admitir (`admitido = false`, Issue 30.4). Un clon que se admite se guarda como ingreso y desde ahí suma.
 * **Capacidad y buffer:** Salen de la configuración del camping (`GET/PUT /api/v1/admin/configuracion`). `buffer_offline` se informa en personas: el porcentaje de la capacidad redondeado hacia arriba.
 * **Atraso:** Los ingresos que el guardia registra sin conexión se cuentan recién cuando la PWA los sincroniza.
 ```json
@@ -336,7 +336,7 @@ Todos son solo para `ADMIN`: sin token devuelven 401 y con otro rol, 403. Las ho
 
 * **Descripción:** Ingresos aceptados por el servidor, del más nuevo al más viejo (Issue 26.6). Lo muestra "Historial de ingresos" del panel.
 * **Parámetros Query:** `desde` y `hasta` (AAAA-MM-DD, días de Buenos Aires, ambos incluidos). Sin fechas, hoy; con una sola, ese día. Máximo 92 días; un rango invertido o más largo devuelve 422. `skip` (desde 0) y `limit` (1 a 100, 20 por defecto).
-* **Qué no incluye:** los QR rechazados por clonación (quedan en `conflictos_sincronizacion`) ni los ingresos offline que todavía no se sincronizaron.
+* **Qué no incluye:** los QR rechazados por clonación mientras el incidente está pendiente (quedan en `conflictos_sincronizacion`; si se admiten, aparecen como un ingreso web) ni los ingresos offline que todavía no se sincronizaron.
 * **Campos:** `fecha_hora_ingreso` en UTC; `reserva_id` es `null` en los ingresos manuales; `tipo_cliente` es `socio` o `visitante`; `tipo_ingreso` es `web` (QR) o `manual`; `forma_pago` es `efectivo`, `transferencia` o `null` (en los ingresos con QR); `socio_no_valido` es el texto con los DNI de socios que no validaron al sincronizar (Issue 29.5) o `null`.
 * **Detalle de cada fila (Issue 30.6):** además trae `titular` (el de la reserva en un ingreso web; el nombre que cargó el guardia en uno manual, o `null` en los manuales anteriores al registro del nombre), `dni` (el del guardia en un manual; el `dni_titular` de la reserva en un web, si lo guardó), `tipo_reserva` (nombre del tipo de la reserva: `null` en los manuales y en las reservas anteriores a los tipos), `monto_cobrado`, `dispositivo_id` y `admitido`. `monto_cobrado` es lo que cobró el guardia en un ingreso manual; en uno web es lo que Mercado Pago cobró de la reserva (pagos aprobados menos lo devuelto, el mismo criterio que `GET /api/v1/admin/cobros`), o `null` si no hay cobro registrado. Si una reserva tiene varios ingresos, cada fila muestra el mismo monto: es el de la reserva. `admitido` es `false` cuando un administrador resolvió un incidente de QR duplicado sin admitir ese ingreso (Issue 30.4): sigue en el historial como registro, pero no cuenta en la ocupación.
 ```json
@@ -446,7 +446,7 @@ Códigos: **404** si no existe o no es socio; **409** si choca con el estado act
 
 ## 9. Alertas de Clonación
 
-Las dos rutas exigen rol `ADMIN`.
+Las tres rutas exigen rol `ADMIN`.
 
 * **`GET /api/v1/admin/alertas`:** reservas en `ALERTA_CLONACION`, con `reserva_id`, `titular`, `fecha_ingreso`, `fecha_alerta_clonacion` (cuándo se detectó, es la hora de sincronización) e `intentos` (Issue 30.3). Cada intento trae `id` (del ingreso o del intento rechazado), `tipo` (`aceptado` o `rechazado`), `personas`, `admitido` (`true` cuenta en la ocupación, `false` un administrador no lo admitió, `null` intento rechazado todavía sin decidir; un intento rechazado que se admitió pasa a figurar como ingreso `aceptado`), `fecha_escaneo` (la hora real del escaneo en la PWA, no la de sincronización) y `dispositivo_id` (`null` en ingresos anteriores a que se guardara el dispositivo). Van ordenados por `fecha_escaneo`, del más antiguo al más nuevo; el aceptado es el primero en llegar al servidor y puede no ser el primero en escanearse. Incluyen todos los intentos guardados de la reserva, también los de incidentes ya resueltos.
 ```json
