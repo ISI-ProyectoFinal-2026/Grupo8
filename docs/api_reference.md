@@ -13,7 +13,7 @@ El sistema utiliza SQLAlchemy como ORM, mapeando clases Python a tablas en Postg
 * **Auditoría:** Marcas de tiempo `created_at` y `updated_at`.
 * **Modelo de Reserva (`Reserva`)**
 * **Tabla:** `reservas`
-* **Campos Principales:** ID (`UUID`), `user_id` (clave foránea a usuarios; es nulo cuando la reserva se hizo sin iniciar sesión), `tipo_reserva_id` (clave foránea a `tipos_reserva`; nula en las reservas anteriores a la Issue 19), fecha y hora de la reserva, cantidad de personas.
+* **Campos Principales:** ID (`UUID`), `user_id` (clave foránea a usuarios; es nulo cuando la reserva se hizo sin iniciar sesión), `tipo_reserva_id` (clave foránea a `tipos_reserva`; nula en las reservas anteriores a la Issue 19), fecha y hora de la reserva, cantidad de personas. Las reservas por unidad (cabaña) hechas por un socio guardan además `dni_titular` y `descuento_pct` (el porcentaje de descuento aplicado en ese momento, Issue 31.2); en el resto son nulos.
 * **Lógica de Negocio:** Estado de pago manejado por `EstadoPagoEnum` (Pendiente, Pagado, Cancelado).
 * **Seguridad:** Identificador único para códigos QR (`jwt_jti`).
 * **Modelo de Tipo de Reserva (`TipoReserva`)**
@@ -31,6 +31,12 @@ El sistema utiliza SQLAlchemy como ORM, mapeando clases Python a tablas en Postg
 * **Valor inicial:** La migración crea el descuento `socio` con el porcentaje que hasta ahora estaba en `PORCENTAJE_DESCUENTO_SOCIO`; esa variable deja de usarse como fuente del descuento y el resto lo define el administrador.
 * **Restricciones:** Un descuento para socios no lleva límites de edad; uno por edad necesita los dos y `edad_min <= edad_max` (entre 0 y 120). Los descuentos no se borran: se desactivan.
 * **Reservas anteriores:** Las reservas guardan su propia copia del porcentaje y del precio (`reserva_personas`), por lo que modificar un descuento no cambia reservas ya creadas.
+* **Modelo de Pagos (`Pago`)**
+* **Tabla:** `pagos` (Issue 17.1). Un registro por cada pago que informa Mercado Pago, sea cual sea su estado (aprobado, rechazado, pendiente, en revisión).
+* **Campos Principales:** ID (`UUID`), `reserva_id` (clave foránea a reservas con `ON DELETE SET NULL`: si se borra la reserva, o si el pago llega con una referencia que no es de ninguna reserva, queda nulo y el pago se conserva), `mp_payment_id` (único), `estado` (tal cual lo informa Mercado Pago), `estado_detalle`, `monto`, `moneda`, `metodo_pago`, `fecha_creacion` y `fecha_aprobacion` (UTC) y `respuesta_mp` (`JSONB`).
+* **Sin datos sensibles:** `respuesta_mp` guarda solo una lista de campos permitidos (id, estado, importes, moneda, medio de pago y fechas). Quedan afuera `payer`, `card`, `additional_info`, `point_of_interaction` y cualquier campo nuevo que agregue Mercado Pago.
+* **Un pago, una fila:** si Mercado Pago informa dos veces el mismo pago (webhook y reconciliación, o un aviso repetido), se actualiza la misma fila con un `INSERT ... ON CONFLICT DO UPDATE` sobre `mp_payment_id`.
+* **Devolución (Issue 22.2):** `monto_devuelto`, `fecha_devolucion` y `devolucion_estado` (`devuelto` o `pendiente_revision`); las tres son nulas si nunca hubo devolución.
 * **Modelo de Ingresos Físicos (`IngresoFisico`)**
 * **Campos Principales:** `reserva_id`, `fecha_hora_ingreso`, `tipo_ingreso` (ej. WEB), `sincronizado_offline` (Booleano que permite métricas analíticas).
 * **Ingresos manuales (Issue 29):** `nombre`, `dni` (opcional: solo se guarda si el titular se marcó como socio, o con reserva), `monto_cobrado`, `forma_pago` (`EFECTIVO` o `TRANSFERENCIA`; los anteriores a la 29.3 no la tienen y cuentan como efectivo) y `socio_no_valido` (texto con los DNI de socios que no validaron al sincronizar; `NULL` si todo estaba en orden).
@@ -58,9 +64,10 @@ FastAPI utiliza Pydantic para garantizar la serialización y validación estrict
 * Esquema dedicado al formateo seguro de los datos de la reserva hacia el frontend, omitiendo datos sensibles internos.
 * Incluye `telefono` solo para las reservas anteriores que lo tienen guardado (las nuevas lo devuelven en `null`; la columna se conserva para poder seguir leyéndolas).
 * Incluye `personas` (lista de `PersonaOut`: nombre, edad, condición, DNI, precio base, porcentaje de descuento y precio final). Las reservas anteriores a la tabla de personas devuelven una lista vacía.
+* Incluye `dni_titular` y `descuento_pct` (solo en las reservas por unidad hechas por un socio, Issue 31.2) y `descuento_total`, que calcula el backend: por persona, la suma de lo descontado a cada una; por unidad, el precio de la unidad por las noches menos lo cobrado.
 * **`CotizarRequest` / `CotizarResponse`**
-* **Request:** `personas`, con al menos 1 elemento y como máximo `max_personas_por_reserva` de la configuración del camping, de `PersonaCotizar`: `edad` (entero estricto entre 0 y 120) y `condicion` (`visitante` o `socio`). No se envía ningún importe: el sistema ignora cualquier precio que mande el cliente.
-* **Response:** `moneda` (`ARS`), `subtotal`, `descuento_total`, `total`, `cantidad_socios` y `detalle` (por persona: `indice`, `condicion_efectiva`, `descuento_codigo`, `descuento_pct`, `precio_base` y `precio_final`). Los importes salen con dos decimales.
+* **Request:** `tipo_reserva_id` (opcional), `personas` (por persona), con al menos 1 elemento y como máximo `max_personas_por_reserva` de la configuración del camping, de `PersonaCotizar`: `edad` (entero estricto entre 0 y 120) y `condicion` (`visitante` o `socio`). Por unidad se envían en cambio `cantidad_personas` y, opcionalmente, `dni_titular` (7 u 8 dígitos). `fecha_ingreso` y `fecha_egreso` (AAAA-MM-DD) son obligatorias por unidad y opcionales por persona (Issue 31.1). No se envía ningún importe: el sistema ignora cualquier precio que mande el cliente. Enviar `personas` junto con `cantidad_personas`, o `personas` junto con `dni_titular`, devuelve 422.
+* **Response:** `moneda` (`ARS`), `subtotal`, `descuento_total`, `total`, `cantidad_socios` y `detalle` (por persona: `indice`, `condicion_efectiva`, `descuento_codigo`, `descuento_pct`, `precio_base` y `precio_final`). Los importes salen con dos decimales. Con un tipo de reserva suma `forma_cobro` y `precio_unitario`; por persona, `jornadas` (las noches que se cobraron a cada una; con 0 noches o sin fechas vale 1); por unidad, `noches` y `descuento_pct` (el descuento de socio aplicado, nulo si el titular no es socio).
 * **`DescuentoCreate` / `DescuentoUpdate` / `DescuentoOut`**
 * **Alta:** `codigo` (2 a 30 caracteres: minúsculas, números y guion bajo, empezando con una letra), `nombre` (2 a 100), `aplica_a`, `porcentaje` (número entre 0 y 100 con hasta 2 decimales), `edad_min` y `edad_max` (enteros entre 0 y 120, solo para `edad`) y `activo` (verdadero por defecto).
 * **Modificación:** Se puede cambiar `nombre`, `porcentaje`, `edad_min`, `edad_max` y `activo`, enviando solo los campos a modificar. El `codigo` y `aplica_a` no se pueden cambiar.
@@ -77,9 +84,9 @@ Estos endpoints estructuran la operación principal del sistema de reservas y su
 * **Descripción:** Calcula cuánto cuesta una reserva sin guardarla, para que el frontend muestre el total sin hacer cuentas propias. Es público (no pide sesión).
 * **Cálculo:** Cada persona paga el precio base (`PRECIO_BASE_POR_PERSONA`) menos el mayor de los descuentos activos que le corresponden: el de socio si su condición es `socio` y los de edad cuyo rango incluye su edad. Los descuentos no se acumulan. El precio de cada persona se redondea a dos decimales (mitad hacia arriba) y el total es la suma de esos precios.
 * **Tipo de reserva (Issue 19.3):** `tipo_reserva_id` es opcional en el backend, aunque la web de reservas lo envía siempre (Issue 19.4); sin tipo se cotiza como antes, con `PRECIO_BASE_POR_PERSONA`.
-  * **Tipo por persona:** se envían `personas` y el precio base de cada una es el precio del tipo, con los mismos descuentos. No se multiplica por las noches.
-  * **Tipo por unidad:** se envían `cantidad_personas`, `fecha_ingreso` y `fecha_egreso` (sin `personas`). Total = precio de la unidad × noches (egreso − ingreso, al menos una), sin descuentos; `detalle` va vacío.
-  * La respuesta suma `forma_cobro`, `precio_unitario` y `noches` (este último solo por unidad). No controla la disponibilidad de unidades.
+  * **Tipo por persona (Issue 31.1):** se envían `personas` y, opcionalmente, `fecha_ingreso` y `fecha_egreso`. Cada persona paga el precio del tipo × `jornadas` (precio × personas × noches en el total): las noches de la estadía, o una sola jornada si se viene por el día (0 noches) o si no se envían fechas. El descuento se aplica sobre el subtotal de cada persona ya multiplicado por las jornadas y el redondeo (mitad hacia arriba) se hace sobre ese importe. Con una sola de las dos fechas devuelve 422 ("Indicá las fechas de ingreso y egreso."), y también si el egreso es anterior al ingreso o la estadía supera `MAX_NOCHES_POR_RESERVA`. Sin tipo de reserva también se cobra por noche.
+  * **Tipo por unidad:** se envían `cantidad_personas`, `fecha_ingreso` y `fecha_egreso` (sin `personas`). Total = precio de la unidad × noches (egreso − ingreso, al menos una). Si se envía `dni_titular` y corresponde a un socio vigente y sin baja (la misma validación que `GET /socios/validar/{dni}`), se aplica el descuento de socio activo sobre el total, con el mismo redondeo que por persona; los descuentos por edad no aplican a una unidad (Issue 31.2). Sin DNI no hay descuento ni error. Con un DNI que no valida responde 422 ("El DNI … no corresponde a un socio." o "El socio con DNI … tiene la membresía vencida."). `detalle` va vacío y `cantidad_socios` es 1 solo si se aplicó el descuento.
+  * La respuesta suma `forma_cobro`, `precio_unitario` y, según el tipo, `jornadas` o `noches` y `descuento_pct`. No controla la disponibilidad de unidades.
   * Devuelve 422 si el tipo no existe o está desactivado, o si se supera el máximo de personas del tipo o el máximo general.
 * **Manejo de Errores:** Devuelve 422 si no hay personas, hay más del máximo o alguna edad o condición es inválida.
 * **`POST /reservas`**
@@ -88,8 +95,8 @@ Estos endpoints estructuran la operación principal del sistema de reservas y su
 * **Cupo:** Las reservas canceladas y las pendientes con el plazo de pago vencido (más antiguas que `RESERVA_PENDIENTE_TTL_MINUTES`, 10 minutos por defecto) no ocupan cupo; las pendientes dentro del plazo sí, para evitar la sobreventa mientras se espera el pago.
 * **Plazo de pago:** La respuesta incluye `vencimiento_pago` (UTC, con zona horaria): hasta cuándo se puede pagar. Es `null` en las reservas que no están pendientes. Las pendientes vencidas pasan a `CANCELADA` al crear y al consultar reservas (`POST /reservas`, `GET /reservas/mias`, `GET /reservas`), sin tarea programada.
 * **Tipo de reserva (Issue 19.3):** `tipo_reserva_id` es opcional en el backend, aunque la web de reservas lo envía siempre (Issue 19.4); sin tipo, la reserva funciona como antes y `tipo_reserva_id` y `precio_tipo` quedan nulos. Con tipo, la reserva guarda `tipo_reserva_id` y `precio_tipo` (el precio del tipo en ese momento).
-  * **Por persona:** igual que siempre (todas las personas, DNI de socios, descuentos), con el precio del tipo como precio base.
-  * **Por unidad:** se envían `titular` y `cantidad_personas` en lugar de `personas`; no se guardan filas de personas. `monto_total` = precio de la unidad × noches, sin descuentos. Se exige al menos una noche.
+  * **Por persona:** todas las personas, DNI de socios y descuentos, con el precio del tipo como precio base multiplicado por las noches de la estadía (una jornada si se viene por el día, Issue 31.1). Es la misma cuenta que `POST /reservas/cotizar`.
+  * **Por unidad:** se envían `titular` y `cantidad_personas` en lugar de `personas`, y opcionalmente `dni_titular`; no se guardan filas de personas. `monto_total` = precio de la unidad × noches. Si el `dni_titular` es de un socio vigente se aplica el descuento de socio sobre ese total y la reserva guarda `dni_titular` y `descuento_pct` (Issue 31.2); con un DNI que no valida responde 422 y no se guarda nada. Un DNI en blanco se trata como si no se hubiera enviado. Se exige al menos una noche.
   * **Unidades:** se cuentan noche por noche (una reserva del 10 al 12 ocupa las noches del 10 y del 11). Cuentan las confirmadas, finalizadas, en alerta y las pendientes dentro del plazo de pago. Si en alguna noche están todas ocupadas, devuelve 409. Sin `cantidad_unidades` no hay límite. La fila del tipo se bloquea hasta el commit, para que dos pedidos simultáneos no se lleven la última unidad.
   * **Capacidad:** las personas de una reserva por unidad cuentan para la capacidad total del camping como cualquier otra.
 * **Manejo de Errores:** Devuelve código HTTP 400 si la petición supera el límite máximo calculado por `capacity_service.py`, 409 si no quedan unidades del tipo, o 422 si la validación falla (datos mal formados, tipo inexistente o desactivado, datos que no corresponden a la forma de cobro, o más personas que el máximo del tipo o el máximo general).
@@ -130,6 +137,29 @@ Estos endpoints estructuran la operación principal del sistema de reservas y su
 * **`GET /usuarios/prueba`**
 * **Descripción:** Endpoint auxiliar solo para desarrollo. Retorna un identificador de usuario válido para pruebas manuales (por ejemplo, armar un token y llamar a `GET /reservas/mias`). El frontend no lo usa: reservar no necesita `user_id`.
 * **Seguridad:** Queda automáticamente deshabilitado si la variable `ENVIRONMENT` es igual a `production`.
+* **`GET /disponibilidad`** (Issue 31.4)
+* **Descripción:** Lugares ocupados y libres de cada día, para que la web de reservas muestre el cupo exacto antes de elegir fecha. Es público y de solo lectura: no pide sesión, no modifica nada y no devuelve ningún dato de las reservas, solo números.
+* **Parámetros Query:** `desde` (AAAA-MM-DD, obligatorio; no puede ser anterior a hoy en hora de Argentina), `dias` (cuántos días consultar contando el primero; de 1 a 31, 7 por defecto) y `egreso` (opcional: calcula además la estadía de `desde` a `egreso`, con un máximo de `MAX_NOCHES_POR_RESERVA` noches).
+* **Regla del cupo:** Usa `CapacityService`, la misma que valida la reserva. El cupo se mide en personas y no cuentan las reservas canceladas ni las pendientes con el plazo de pago vencido. `cupo_maximo` es lo que se vende por la web (la capacidad sin el buffer offline). `lugares_ocupados_por_dia` cuenta cada día por separado, incluidos el día de ingreso y el de egreso de cada reserva (igual que `lugares_ocupados`); la estadía se calcula con `lugares_ocupados` sobre todo el rango, igual que al reservar, no como el máximo de un día.
+* **Respuesta (200 OK):**
+```json
+{
+  "cupo_maximo": 40,
+  "dias": [
+    { "fecha": "2026-12-20", "ocupados": 12, "disponibles": 28, "completo": false },
+    { "fecha": "2026-12-21", "ocupados": 40, "disponibles": 0, "completo": true }
+  ],
+  "estadia": { "ingreso": "2026-12-20", "egreso": "2026-12-22", "ocupados": 40, "disponibles": 0, "completo": true }
+}
+```
+`estadia` es `null` si no se envió `egreso`. `disponibles` nunca es negativo, aunque la ocupación supere el cupo.
+* **Errores:** 422 si la fecha es anterior a hoy o está mal escrita, si falta `desde`, si `dias` está fuera de 1 a 31, si `egreso` es anterior a `desde` o si la estadía supera el máximo de noches. Un día completo no se puede reservar: `POST /reservas` lo sigue rechazando por cupo, aunque alguien lo pida directo.
+* **`POST /contacto`** (Issue 31.5)
+* **Descripción:** Envía el mensaje del formulario de Contacto de la web al correo del camping con Resend. Es público (no pide sesión).
+* **Request Body (`ContactoSolicitud`):** `nombre` (mismas reglas que el nombre de una persona de la reserva: solo letras, espacios, puntos, apóstrofes y guiones, sin saltos de línea), `email` (`EmailStr`) y `mensaje` (de 10 a 2000 caracteres; admite saltos de línea y no caracteres de control). Los espacios de los bordes se recortan.
+* **Destinatario:** Sale siempre de `CONTACTO_EMAIL_DESTINO`, nunca de lo que manda el frontend. El correo usa `CONTACTO_EMAIL_REMITENTE` como remitente, lleva el asunto "Consulta desde la web de {nombre}" y su `reply_to` es el email del visitante, así el camping responde directo. El contenido del visitante se escapa en el HTML.
+* **Límite de envíos:** en memoria del proceso, con ventana deslizante: 5 mensajes cada 10 minutos por visitante (IP) y 30 por hora en total entre todos. Con `CONTACTO_IP_DESDE_PROXY=true` (Render) la IP es el último valor de `X-Forwarded-For`, el que agrega el proxy; sin proxy se ignora ese encabezado. Los mensajes rechazados por validación no gastan el límite.
+* **Respuestas:** 202 con `{"mensaje": "¡Mensaje enviado! Te vamos a responder por correo lo antes posible."}`, solo si Resend aceptó el envío. 422 si algún dato es inválido (no envía nada). 429 si superó el límite, con `Retry-After` y el tiempo de espera en `detail`. 502 si Resend falló (el error se registra sin la clave y al visitante no se le muestra nada interno). 503 si `CONTACTO_EMAIL_DESTINO` está vacío.
 
 
 ## 4. Endpoints de Sincronización Offline
