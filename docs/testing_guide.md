@@ -71,6 +71,13 @@ El backend implementa una suite de pruebas automatizadas utilizando `pytest` jun
 * **`tests/test_ingresos_vigencia.py`:** `bulk-sync` acepta un QR escaneado dentro de la estadía de la reserva (con los dos extremos incluidos) y rechaza el de antes del ingreso o después del egreso, también en el manual con reserva. La estadía de las pruebas es de diciembre de 2099, para comprobar que se compara contra el día del escaneo (`fecha_escaneo`) y no contra la fecha de hoy. Cubre además que el rechazo no deja rastro ni pone la reserva en alerta, que el motivo dice el día escaneado y la estadía, que no frena al resto del lote, que reenviar un ingreso ya aceptado no se vuelve a validar y que el manual sin reserva no se ve afectado. Se ejecuta con `pipenv run pytest tests/test_ingresos_vigencia.py` desde `backend/`.
 * **`security/test_security_service.py`:** el QR emitido lleva `dat` y `egr`, `egr` es obligatorio y un QR de un solo día puede tener el mismo valor en ambos.
 
+### 1.10. Carrera exacta del jti en `bulk-sync` (Issue 32.4)
+
+* **`tests/test_ingresos_clonacion.py::test_diez_lotes_simultaneos_con_el_mismo_jti_dejan_un_solo_ingreso`:** diez peticiones a `POST /api/v1/ingresos/bulk-sync` con el **mismo jti** salen en el mismo instante. Un `threading.Barrier(10)` frena a todos los hilos hasta que los diez están listos, así la carrera es real y no depende de quién arranca primero (cada hilo usa su propio `TestClient`, o sea su propia conexión).
+* Se corre con tres combinaciones: 10 dispositivos distintos, 5 dispositivos repetidos dos veces y un único dispositivo diez veces. En todas se comprueba que las diez respuestas son 200 y sin errores dentro del lote, que queda **una sola fila** en `ingresos_fisicos` (y ningún jti repetido en la tabla), que solo una petición lo procesó, que cada envío de otro dispositivo quedó como conflicto y cada reintento del mismo dispositivo no, que la reserva queda en `ALERTA_CLONACION` solo si hubo clones y que la ocupación suma las personas una sola vez.
+* El dispositivo ganador no es fijo: lo decide la base de datos, y el test lo lee de la fila guardada para calcular cuántos conflictos corresponden.
+* Se ejecuta con `pipenv run pytest tests/test_ingresos_clonacion.py -k diez_lotes` desde `backend/`.
+
 ## 2. Pruebas de Frontend (`vitest`)
 
 La PWA emplea `vitest` para ejecutar pruebas unitarias y de integración que validan el comportamiento desconectado de la red, la criptografía en el navegador y el motor transaccional local.
@@ -102,6 +109,9 @@ La PWA emplea `vitest` para ejecutar pruebas unitarias y de integración que val
 * Ubicada en `src/services/syncService.test.ts`, se evalúa la tolerancia a fallos de red simulando un error `TypeError('Failed to fetch')` al registrar un ingreso. Se verifica que la excepción sea interceptada limpiamente y que el ingreso conserve el indicador `sincronizado: false`.
 
 * El proceso de reintento mitiga un defecto de bloqueo conocido (donde `isSyncing` quedaba en verdadero permanentemente) reseteando `syncService.isSyncing = false` manualmente en el bloque `beforeEach` del test.
+
+* **Tiempo máximo de `bulk-sync` (Issue 32.3):** el envío usa un `AbortController` con un tiempo máximo de 15 s (`TIEMPO_MAXIMO_BULK_SYNC_MS`, exportado). Está por encima del p99 esperado de un lote de 200 ingresos (8 s), para no cortar un envío válido que el servidor está terminando de confirmar, y por debajo de los 30 s de espera del pool de conexiones del backend. El temporizador se limpia y el candado `isSyncing` se libera siempre en un bloque `finally`. Los tests (describe "Tiempo máximo de espera de bulk-sync") simulan un `fetch` que nunca responde y comprueban que la señal se aborta a los 15 s y no antes, que el candado se libera, que la cola queda intacta, que el reintento reenvía los mismos jti y que la política 5 s, 15 s y 45 s se respeta con un aviso final de pausa. También comprueban que el temporizador queda limpio con una respuesta a tiempo, un 401 o un error de red.
+* Estos tests simulan solo `setTimeout` y `clearTimeout` (`vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })`) y esperan al envío sin `vi.waitFor`, que adelanta el reloj simulado en cada chequeo y le quitaría exactitud a los tiempos.
 
 ### 2.4. Rutas Protegidas y Sesión (Issue 13.5)
 
@@ -263,6 +273,25 @@ Errores que encontró esta prueba y se corrigieron:
 * **Etiquetas sin asociar.** Faltaban etiquetas asociadas en el formulario de ingreso manual. Además, en el resumen de cobros cada total pasó a ser un grupo con nombre ("Efectivo", "Mercado Pago", "Total") para que un lector de pantalla lea el monto junto a su título.
 * **Login por app.** Desde la 23.1 cada app tiene su propio login (`/login`, `/acceso/login`, `/admin/login`): las pruebas entran por el login de cada actor.
 
+### 3.4.1. Corte a mitad de respuesta con Playwright (Issue 32.4)
+
+La prueba `frontend/pwa-acceso/e2e/offline-corte-respuesta.spec.ts` corre con el mismo comando que la 3.3 (`npm run test:e2e`). Simula el caso más traicionero de un sistema offline-first: el servidor guardó el lote, pero **la tablet nunca recibió la respuesta**, así que cree que no se envió nada y lo manda de nuevo.
+
+Cómo lo simula: el navegador del guardia intercepta `bulk-sync`. La primera vez hace el pedido de verdad con `route.fetch()` (el servidor procesa y confirma) y después descarta la respuesta con `route.abort('connectionreset')`. El segundo envío, que la app hace sola a los 5 s por su política de reintentos, pasa sin tocar.
+
+Qué comprueba:
+
+1. Sin conexión el guardia escanea un QR y registra un ingreso en efectivo, y la pantalla de sincronización muestra 2 ingresos pendientes.
+2. Vuelve la red y el primer envío se corta: el servidor respondió `procesados: 2` pero la tablet sigue con 2 pendientes, y el panel ya muestra la ocupación nueva (el servidor sí los guardó).
+3. La app reintenta sola con **los mismos jti** y el servidor responde que ya los tenía: `procesados: 0`, `conflictos: 0`, sin errores, con los dos jti confirmados.
+4. La cola queda en 0 y, después de recargar, el panel **no cuenta nada dos veces**: la ocupación sube una sola vez y el efectivo suma el monto una sola vez.
+
+Decisiones:
+
+* **Se navega con la barra inferior y no con `goto`.** Una recarga cancelaría el reintento agendado (un `setTimeout` en memoria), y la prueba esperaría para siempre.
+* **Sin esperas fijas.** El segundo envío se espera con `waitForResponse`, armado antes de reconectar.
+* Esta prueba no completa el DNI en el registro manual: sin reserva el formulario ya no lo pide (solo si el titular es socio).
+
 ### 3.5. Cancelación de reservas con Playwright (Issue 24.3)
 
 La prueba `frontend/pwa-acceso/e2e/cancellation.spec.ts` corre con el mismo comando (`npm run test:e2e`). La base de pruebas incluye un socio con la membresía al día.
@@ -373,6 +402,99 @@ Cada pantalla tiene su propio título (WCAG 2.4.2), por ejemplo "Mis reservas | 
 * `ERESOLVE unable to resolve dependency tree` al instalar: `eslint-plugin-jsx-a11y` todavía no declara compatibilidad con ESLint 10, aunque funciona. El `overrides` de `package.json` lo resuelve; si aparece, revisar que siga ahí.
 * `A form label must be associated with a control`: el `Label` necesita `htmlFor` con el `id` del campo.
 * La prueba de axe falla con `color-contrast`: el color de texto no llega a 4,5:1 sobre su fondo (3:1 en textos grandes). Se corrige en la paleta común de la 24.5.
+
+### 3.7. Pruebas de carga con Locust (Issue 32.4)
+
+Los scripts están en `backend/load_tests/`. Miden el backend con tres escenarios y, al terminar cada corrida, verifican la integridad de la base. Los umbrales son los de la sección 1.3.3.5 de la tesis y los resultados se vuelcan en [`resultados_carga.md`](./resultados_carga.md).
+
+| Escenario | Archivo | Qué simula |
+|---|---|---|
+| **A: pico normal** | `escenario_a.py` | 4 tablets (1 a 5 ítems cada 30 s y 25 ítems tras un corte de 1 h, con 5 % de QR repetidos entre tablets) y 50 clientes web (4 cotizaciones por reserva, pausas de 3 a 8 s). 2 min de subida y 15 min estables. |
+| **B: ráfaga post-corte** | `escenario_b.py` | 10 tablets que reconectan dentro del mismo segundo y mandan 200 ítems cada una (20 % de jti compartidos y 1 jti que mandan las 10 a la vez), con 50 clientes web en paralelo. 3 ráfagas. |
+| **B2: corte a mitad de petición** | `escenario_b2.py` | Igual que B pero sin web y con los 2 primeros envíos de cada tablet cortados a los 0,2 s (el servidor los procesa, la tablet no se entera). Reintenta a los 5, 15 y 45 s hasta vaciar la cola. |
+
+La cola de cada tablet imita a `syncService.ts`: manda el lote, saca lo que el servidor confirmó y reintenta lo que falta con la misma política y el mismo tiempo máximo de 15 s.
+
+#### Preparación (una sola vez por máquina)
+
+1. Instalá Locust en el entorno del backend: `pipenv install --dev locust` desde `backend/` (actualiza `Pipfile` y `Pipfile.lock`, que hay que commitear).
+2. Tené la base de datos de Docker encendida (`docker compose up -d` en `backend/`).
+
+#### Antes de cada corrida (desde la carpeta `backend`)
+
+Cada corrida parte de una base vacía, para que las mediciones no se mezclen. La prueba usa una base propia que **termina en `_carga`** y se niega a correr contra cualquier otra: escribe miles de filas.
+
+```bash
+# Terminal 1: base nueva y backend con 1 proceso y el pool por defecto (5 + 10)
+export PIPENV_DONT_LOAD_ENV=1   # sin esto pipenv pisa DATABASE_URL con la del .env
+export DATABASE_URL="postgresql://USUARIO:CLAVE@localhost:PUERTO/camping_carga"   # usuario, clave y puerto del backend/.env
+pipenv run python load_tests/preparar_base_carga.py
+pipenv run uvicorn main:app --port 8000 2>&1 | tee carga_uvicorn.log
+```
+
+En PowerShell: `$env:PIPENV_DONT_LOAD_ENV="1"`, `$env:DATABASE_URL="..."` y `... 2>&1 | Tee-Object carga_uvicorn.log`.
+
+#### Un comando por escenario (Terminal 2, misma carpeta)
+
+```bash
+export PIPENV_DONT_LOAD_ENV=1
+export DATABASE_URL="postgresql://USUARIO:CLAVE@localhost:PUERTO/camping_carga"   # la misma
+export CARGA_LOG_BACKEND=carga_uvicorn.log   # para contar los timeouts del pool en el log del backend
+
+# A: 17 minutos
+pipenv run locust -f load_tests/escenario_a.py --headless --host http://127.0.0.1:8000 --stop-timeout 90 --csv load_tests/resultados/A
+# B: termina sola (unos minutos)
+pipenv run locust -f load_tests/escenario_b.py --headless --host http://127.0.0.1:8000 -u 60 -r 60 --stop-timeout 90 --csv load_tests/resultados/B
+# B2: termina sola
+pipenv run locust -f load_tests/escenario_b2.py --headless --host http://127.0.0.1:8000 -u 10 -r 10 --stop-timeout 90 --csv load_tests/resultados/B2
+```
+
+Entre un escenario y otro hay que volver a correr `preparar_base_carga.py` y reiniciar el backend en la terminal 1.
+
+**Modo rápido (humo).** Para comprobar que el entorno anda sin esperar 17 minutos: `--run-time 1m` en el escenario A (la subida se acorta en proporción). Los escenarios B y B2 ya son cortos, pero se pueden achicar con `CARGA_RAFAGAS=1` y `CARGA_PAUSA_RAFAGAS_S=5`.
+
+#### Verificación al terminar
+
+Cada corrida espera a que el servidor termine de procesar lo que las tablets abandonaron (hasta `CARGA_ESPERA_CIERRE_S`, 300 s por defecto) y recién entonces comprueba:
+
+* los percentiles 95 y 99 contra los umbrales de cada escenario, el porcentaje de errores 5xx y los 4xx no buscados;
+* que `SELECT jti, COUNT(*) FROM ingresos_fisicos GROUP BY jti HAVING COUNT(*) > 1` no devuelva filas y que haya una fila por cada jti distinto enviado;
+* que la ocupación de `GET /api/v1/ocupacion` sea igual a la suma de personas de los jti distintos enviados;
+* que haya un conflicto por cada envío de otra tablet (con cortes alcanza con "al menos", porque el servidor procesa también los reintentos) y que ningún reintento de la misma tablet quede como clon;
+* que las colas queden vacías en 3 reintentos como máximo y que no haya timeouts del pool.
+
+Imprime un resumen con `OK` o `MAL` por indicador, guarda el detalle en `load_tests/resultados/<escenario>-<fecha>.json` y termina con código 1 si algo falló (esa carpeta no se commitea).
+
+#### Variables de entorno
+
+| Variable | Para qué | Valor por defecto |
+|---|---|---|
+| `CARGA_LOG_BACKEND` | Archivo con el log del backend, para contar los errores de pool agotado | no se mide |
+| `CARGA_RESERVAS` | Reservas de prueba que se crean para las tablets | según el escenario |
+| `CARGA_COMPARTIDOS` | Ítems compartidos por lote de 200 (0 = ninguno). Sirve para separar el costo de la concurrencia del costo de los clones | 40 |
+| `CARGA_CORTES` | Envíos de cada tablet que se cortan en B2 | 2 |
+| `CARGA_RAFAGAS` | Ráfagas por tablet en B2 | 1 |
+| `CARGA_PAUSA_RAFAGAS_S` | Pausa entre ráfagas en B | 20 |
+| `CARGA_TIMEOUT_BULK_SYNC_S`, `CARGA_TIMEOUT_CORTE_S`, `CARGA_RETRASOS_S` | Tiempo máximo del envío, tiempo del corte y reintentos (15 s, 0,2 s y 5,15,45) | los de la PWA |
+| `CARGA_ESPERA_CIERRE_S` | Cuánto espera al servidor antes de verificar | 300 |
+
+#### Decisiones de diseño
+
+* **Locust y no k6:** está escrito en Python, como el backend, y reutiliza los modelos, el token HS256 y los datos de prueba. Las ráfagas sincronizadas se arman con `gevent.event.Event`.
+* **`HttpUser` (requests) y no `FastHttpUser`:** el escenario B2 necesita un tiempo máximo distinto en cada pedido (0,2 s en los cortes y 15 s en los demás) y solo `requests` lo permite por pedido.
+* **Un solo proceso de Locust:** las tablets comparten en memoria lo que enviaron para poder verificarlo al final. Locust no corre con `--master` ni `--worker` en estos escenarios.
+* **Se mide la línea base sin tocar el pool.** El backend corre como en producción (un proceso uvicorn, pool de SQLAlchemy por defecto: 5 conexiones y 10 de desborde, 30 s de espera) y sin tope de ítems por lote. Recién con esa medición se decide si hace falta cambiar `pool_size`, `max_overflow` o `pool_pre_ping`, y se vuelve a medir.
+* **Entorno local y fijo:** PostgreSQL 16 en Docker. Render Free y Neon Free se suspenden tras inactividad y comparten CPU: medirían la plataforma y no el sistema. Ahí solo se hace una corrida corta de humo, informada aparte.
+* **El generador de carga comparte máquina con el backend y la base.** Cerrá otras aplicaciones durante la medición y anotá la máquina (CPU y memoria) en `resultados_carga.md`.
+
+#### Errores habituales
+
+* **Todo tarda ~2 s (y falla el escenario A):** en Windows `localhost` resuelve primero a IPv6 y suma ~2 s a cada conexión nueva. Usá siempre `--host http://127.0.0.1:8000`. Con `localhost` el escenario A dio p95 de 2100 ms; con `127.0.0.1`, 21 ms.
+* **El log del backend queda en UTF-16:** `Tee-Object` de Windows PowerShell 5.1 lo guarda así. El script lo detecta (BOM) y cuenta bien los timeouts del pool; no hace falta convertirlo.
+* **"La base '…' no termina en _carga":** `DATABASE_URL` no apunta a la base de carga. Con `pipenv run` falta `PIPENV_DONT_LOAD_ENV=1`.
+* **"Se acabaron las reservas de prueba":** subí `CARGA_RESERVAS`.
+* **`ModuleNotFoundError: locust`:** falta `pipenv install --dev locust`.
+* **Todo da 404:** el backend no está en el puerto de `--host` (el 8000 por defecto).
 
 ## 4. Entorno de Integración Continua (CI/CD)
 
