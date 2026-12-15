@@ -1,5 +1,5 @@
 import logging
-from typing import Literal, List, Optional, Union
+from typing import Dict, List, Literal, Optional, Tuple, Union
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import ValidationError
@@ -53,6 +53,19 @@ def _resumir_validacion(exc: ValidationError) -> str:
 
 def _buscar_por_jti(db: Session, jti: str) -> Optional[IngresoFisico]:
     return db.query(IngresoFisico).filter(IngresoFisico.jti == jti).first()
+
+
+def _clave_de_orden(item: ItemIngreso) -> Tuple[str, str]:
+    """
+    Orden en el que se procesan los ítems de un lote: por reserva y, dentro de cada reserva, por jti.
+
+    Cada ítem toma bloqueos (la entrada del jti en el índice único y la fila de la reserva) que se
+    sueltan recién en el commit del lote. Si dos lotes con los mismos QR los procesaran en distinto
+    orden, cada uno se quedaría esperando un bloqueo del otro y Postgres abortaría uno por deadlock.
+    Con el mismo orden en todos los lotes, el que llega segundo espera al primero pero nunca
+    queda esperándose en ciclo. Los ítems sin reserva (ingreso manual) van primero.
+    """
+    return (str(item.reserva_id) if item.reserva_id is not None else "", item.jti)
 
 
 def _validar_vigencia_qr(reserva: Reserva, item: ItemIngreso) -> None:
@@ -201,38 +214,38 @@ def sincronizacion_masiva_offline(
     Sincroniza un lote de ingresos con éxito parcial: cada ítem se valida y se guarda por separado,
     uno inválido no frena al resto y se hace un solo commit al final.
     """
-    sincronizados_jti: List[str] = []
     errores: List[ErrorIngreso] = []
-    procesados = 0
-    conflictos = 0
 
+    # Primero se valida el formato de todos; los que pasan guardan su posición en el lote original
+    validos: List[Tuple[int, ItemIngreso]] = []
     for indice, crudo in enumerate(payload.ingresos):
         try:
-            item = ingreso_item_adapter.validate_python(crudo)
+            validos.append((indice, ingreso_item_adapter.validate_python(crudo)))
         except ValidationError as exc:
             errores.append(ErrorIngreso(
                 indice=indice, jti=_jti_seguro(crudo), motivo=_resumir_validacion(exc)
             ))
-            continue
 
+    # Se guardan en un orden fijo (ver _clave_de_orden); sorted es estable, así que dos ítems
+    # iguales dentro del mismo lote conservan su orden de llegada
+    resultados: Dict[int, ResultadoItem] = {}
+    for indice, item in sorted(validos, key=lambda par: _clave_de_orden(par[1])):
         try:
-            resultado = _guardar_item(db, item)
+            resultados[indice] = _guardar_item(db, item)
         except IngresoInvalidoError as exc:
             errores.append(ErrorIngreso(indice=indice, jti=item.jti, motivo=str(exc)))
-            continue
         except Exception:
             # El detalle va al log, no a la respuesta
             logger.exception("Error procesando el ingreso %s del lote", item.jti)
             errores.append(ErrorIngreso(
                 indice=indice, jti=item.jti, motivo="Error interno al procesar el ingreso."
             ))
-            continue
 
-        sincronizados_jti.append(item.jti)
-        if resultado == "procesado":
-            procesados += 1
-        elif resultado == "conflicto":
-            conflictos += 1
+    # La respuesta sale en el orden del lote que mandó la PWA, no en el que se procesó
+    errores.sort(key=lambda error: error.indice)
+    sincronizados_jti = [item.jti for indice, item in validos if indice in resultados]
+    procesados = sum(1 for resultado in resultados.values() if resultado == "procesado")
+    conflictos = sum(1 for resultado in resultados.values() if resultado == "conflicto")
 
     try:
         if sincronizados_jti:
