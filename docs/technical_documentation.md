@@ -64,7 +64,13 @@ La base de datos relacional PostgreSQL administra las transacciones del sistema 
 * **Modelo Usuario (`models/user.py`):** Utiliza UUID como identificador único principal. Incluye atributos clave como correo electrónico, hash de contraseña, DNI, indicador de membresía (`is_socio`), fecha de vencimiento de la cuota (`membresia_vence`, Issue 13.3), baja lógica (`activo`), marcas de auditoría (`created_at`, `updated_at`) y un rol de sistema basado en `RoleEnum` (Admin, Seguridad, Cliente).
 
 
-* **Modelo Reserva (`models/reserva.py`):** Almacena el ID (`UUID`), una clave foránea (`user_id`), fecha y hora, cantidad de personas y el `jwt_jti` (identificador único para el código QR). Controla su avance mediante `EstadoPagoEnum` (Pendiente, Pagado, Cancelado). Desde la Issue 19.3 guarda también el tipo elegido (`tipo_reserva_id`) y su precio en ese momento (`precio_tipo`); las reservas anteriores los tienen en nulo.
+* **Modelo Reserva (`models/reserva.py`):** Almacena el ID (`UUID`), una clave foránea (`user_id`), fecha y hora, cantidad de personas y el `jwt_jti` (identificador único para el código QR). Controla su avance mediante `EstadoPagoEnum` (Pendiente, Pagado, Cancelado). Desde la Issue 19.3 guarda también el tipo elegido (`tipo_reserva_id`) y su precio en ese momento (`precio_tipo`); las reservas anteriores los tienen en nulo. Desde la Issue 14.5, `user_id` admite nulo: una reserva hecha sin cuenta no tiene usuario asociado. Las reservas por unidad (cabaña) hechas por un socio guardan además `dni_titular` y `descuento_pct`, el descuento aplicado en ese momento (Issue 31.2); en el resto son nulos.
+
+
+* **Modelo Personas de la Reserva (`ReservaPersona`, `models/reserva.py`, Issue 14.1):** tabla `reserva_personas` (una fila por persona, con `orden`: la 0 es el titular) con `nombre`, `edad`, `condicion` (`visitante` o `socio`), `dni` y una foto del cobro (`precio_base`, `descuento_pct`, `precio_final`). La reserva y todas sus personas se guardan en la misma transacción: si falla una, no se crea nada. El DNI es obligatorio para los socios y no se repite dentro de la reserva, y las filas se borran en cascada con la reserva. `cantidad_personas` es el largo de la lista y el titular, la primera persona. Las reservas anteriores a la tabla no tienen personas y las reservas por unidad tampoco las guardan.
+
+
+* **Modelo Descuento (`models/descuento.py`, Issue 14.2):** tabla `descuentos` con `codigo` (único y fijo), `nombre`, `aplica_a` (`socio` o `edad`), `porcentaje` (0 a 100), `edad_min` y `edad_max` (solo en los de edad) y `activo`. La migración carga solo el descuento `socio`, con el valor que tenía `PORCENTAJE_DESCUENTO_SOCIO`; esa variable ya no se usa como fuente del descuento. El administrador los gestiona con `/admin/descuentos` (no se borran: se desactivan) y la PWA del guardia lee los activos con `GET /api/v1/descuentos`. Cambiar un descuento no altera las reservas ya creadas, porque cada una guarda su propio porcentaje.
 
 
 * **Configuración del camping (`models/configuracion.py`):** una fila por camping con `capacidad_total`, `porcentaje_buffer_offline` y `max_personas_por_reserva` (Issue 19.1), además de las reglas de cancelación (Issue 22.1): `dias_cancelacion` (1 por defecto) y `porcentaje_devolucion` (100 por defecto). El administrador la edita desde el panel; los valores del `.env` solo se usan para crearla la primera vez.
@@ -100,7 +106,10 @@ El núcleo (FastAPI) está organizado de forma modular (`api/`, `core/`, `models
   * `check_availability` compara lo ocupado más el margen offline contra la capacidad total. `crear_reserva` solo invoca estos dos métodos.
 
 
-* **Tarifas (`services/pricing_service.py`):** Algoritmo de *pricing* dinámico que determina el costo final basado en la cantidad de huéspedes declarados. Con un tipo por persona, el precio base de cada persona es el precio del tipo (con los mismos descuentos); con un tipo por unidad, el total es el precio de la unidad × noches, sin descuentos (Issue 19.3).
+* **Tarifas (`services/pricing_service.py`):** es el único lugar donde se calcula el precio: lo usan `POST /reservas/cotizar` y `POST /reservas`, y `POST /api/payments/create` cobra el `monto_total` que esa cuenta dejó guardado. Así el total que ve el cliente, el guardado y el que cobra Mercado Pago son siempre el mismo (Issue 14.3), y el frontend no tiene precios ni descuentos propios.
+  * **Por persona (Issues 14.3 y 31.1):** cada persona paga el precio del tipo (`PRECIO_BASE_POR_PERSONA` si la reserva no tiene tipo) × las jornadas. Las jornadas son las noches de la estadía, o una sola si se viene por el día (0 noches) o no hay fechas (`PricingService.jornadas`). El descuento se aplica sobre el subtotal de cada persona ya multiplicado por las jornadas y el redondeo se hace sobre ese importe, no noche por noche.
+  * **Descuentos (Issues 14.2 y 14.3):** se leen de la tabla `descuentos`, solo los activos. A cada persona le corresponde el mayor descuento entre el de socio (si su condición es `socio`) y los de edad cuyo rango la incluye; no se acumulan y, ante un empate, gana el de código menor. El importe de cada persona se redondea a dos decimales (mitad hacia arriba) antes de sumar.
+  * **Por unidad (Issues 19.3 y 31.2):** `cotizar_unidad` calcula el precio de la unidad × noches y, si el titular es socio, le aplica el descuento de socio activo sobre el total, con el mismo redondeo. El DNI del titular se valida con `socio_service.verificar_dni_socio`, la misma regla que `GET /socios/validar/{dni}`: el backend no confía en lo que manda el formulario. Los descuentos por edad no aplican a una unidad.
 
 
 * **Endpoints Transaccionales (`api/reservas.py`):** Emplean Pydantic (`ReservaCreate` y `ReservaResponse`) para la serialización estricta de entrada y salida.
@@ -321,6 +330,9 @@ La integración oficial con Mercado Pago gestiona todo el ciclo financiero en `s
 * El método `POST /api/payments/create` envía las preferencias al SDK vinculando el UUID local mediante el parámetro `external_reference`. Define también las `back_urls` (éxito, fallo, pendiente) y la `notification_url`, que salen de `FRONTEND_URL` y `BACKEND_PUBLIC_URL` (Issue 17.4). Con un backend local la preferencia se crea sin `notification_url`, porque Mercado Pago no acepta direcciones locales.
 
 
+* **Importe cobrado (Issue 14.3):** el `unit_price` de la preferencia es `reserva.monto_total`, el que guardó `PricingService`; el cliente no manda ningún importe. Un test compara la cotización, la reserva creada y la preferencia de Mercado Pago, y otro comprueba que la preferencia cobra el monto guardado en la reserva.
+
+
 * **Registro de pagos (Issue 17.1):** el webhook y la reconciliación guardan cada pago en la tabla `pagos` con un único `INSERT ... ON CONFLICT DO UPDATE` sobre `mp_payment_id`: un aviso repetido actualiza la fila en lugar de crear otra. `respuesta_mp` guarda solo una lista de campos permitidos, así nunca se almacenan los datos del pagador ni de la tarjeta (`payer`, `card`, `additional_info`, `point_of_interaction`).
 
 
@@ -388,7 +400,10 @@ Orquesta el proceso inmediato desde la validación del pago hasta el envío del 
 * Implementado como un patrón Singleton (`services/email_service.py`), se integra con Resend (`RESEND_API_KEY`).
 
 
-* Utiliza plantillas `Jinja2` modulares (`confirmacion_reserva.html`, `recibo_pago.html`, `cancelacion_reserva.html`, `arrepentimiento_enlaces.html`) inyectando estilos CSS integrados (*inline*).
+* Utiliza plantillas `Jinja2` modulares (`confirmacion_reserva.html`, `recibo_pago.html`, `cancelacion_reserva.html`, `arrepentimiento_enlaces.html`, `contacto_mensaje.html`) inyectando estilos CSS integrados (*inline*).
+
+
+* **Mensajes del formulario de Contacto (Issue 31.5):** `EmailService.enviar_contacto()` envía en el momento y, a diferencia de los demás correos, no captura el error: quien lo llama (`api/contacto.py`) necesita saber si Resend falló para no avisarle al visitante que su mensaje salió. Va del remitente `CONTACTO_EMAIL_REMITENTE` al correo del camping, con el `reply_to` del visitante.
 
 
 * La credencial se inserta directamente en el HTML referenciándola mediante un identificador de contenido (CID) como `cid:qr_code`.
@@ -455,13 +470,13 @@ Las pantallas del cliente, la PWA del guardia y el panel del administrador convi
 * **Tipo de reserva (Issue 19.4):** `Home.tsx` muestra los tipos activos de `GET /api/v1/tipos-reserva`, con estados de carga, error y vacío; ningún tipo ni precio está escrito en el frontend (`lib/tiposReserva.ts`). El tipo elegido viaja completo a las pantallas siguientes; si se recarga la página, se vuelve al inicio. El máximo de personas sale del tipo elegido. Se piden noches para todos los tipos: 0 significa pasar el día en los tipos por persona, y los tipos por unidad exigen al menos una noche.
 
 
-* **Reserva por unidad:** con un tipo por unidad (cabaña), el formulario pide solo el titular y la cantidad de personas, sin la lista de personas, y el precio se muestra como precio × noches.
+* **Reserva por unidad:** con un tipo por unidad (cabaña), el formulario pide solo el titular y la cantidad de personas, sin la lista de personas, y el precio se muestra como precio × noches. También pide el DNI del titular, opcional: si es de un socio vigente se aplica el descuento de socio sobre el total (Issue 31.2). El de un socio con sesión y la cuota al día viene cargado y ya validado por `/auth/me`; el resto se verifica con `GET /socios/validar/{dni}`. Mientras el DNI no esté verificado se cotiza sin descuento, y el backend lo vuelve a validar al cotizar y al reservar.
 
 
-* **Disponibilidad:** no hay un endpoint que consulte cupos antes de reservar, así que `Disponibilidad.tsx` es un resumen del tipo, su precio y, en la cabaña, el total estimado. Aclara que la disponibilidad se confirma al reservar: si no hay lugar, el backend lo rechaza al crear la reserva.
+* **Disponibilidad:** `Disponibilidad.tsx` es un resumen del tipo, su precio y, en la cabaña, el total estimado. El cupo de cada día se consulta antes, en el inicio, con `GET /disponibilidad` (ver 8.6). Aun así, el cupo se vuelve a validar en el backend al reservar.
 
 
-* **Total:** Sale siempre de `POST /reservas/cotizar`; el frontend no tiene precios ni descuentos propios. Si la cotización falla por una regla del negocio (por ejemplo, más personas que el máximo del tipo), se muestra el motivo que devuelve el backend.
+* **Total:** Sale siempre de `POST /reservas/cotizar`; el frontend no tiene precios ni descuentos propios. Si la cotización falla por una regla del negocio (por ejemplo, más personas que el máximo del tipo), se muestra el motivo que devuelve el backend. Por persona, la cotización incluye las fechas y el total multiplica por las noches (una jornada si se viene por el día); el detalle muestra el precio por persona, las noches y el total (`lib/cotizacion.ts`, `etiquetaJornadas`; Issue 31.1).
 
 
 * **Socios:** El DNI de cada persona marcada como socio se verifica con `GET /socios/validar/{dni}`. Si el DNI no existe, no es de un socio o tiene la cuota vencida, la reserva se bloquea. Si quien reserva es un socio con sesión, sus datos aparecen precargados.
@@ -498,6 +513,28 @@ Las pantallas del cliente, la PWA del guardia y el panel del administrador convi
 
 
 * **Accesibilidad:** todos los textos cumplen un contraste mínimo de 4,5:1, el foco del teclado se ve siempre y ningún estado se comunica solo con color (se suma ícono y texto).
+
+
+
+### 8.6. Cupo por Día, Contacto y Teléfono (Issue 31)
+
+* **Cupo exacto de cada día (31.4):** `Home.tsx` usa `useDisponibilidad(fecha, egreso)` (`lib/disponibilidad.ts`), que consulta `GET /disponibilidad` con el día elegido y los 6 siguientes (`DIAS_MOSTRADOS`, 7 en total) y, si hay noches válidas, también el egreso de la estadía. `components/DisponibilidadDias.tsx` lista cada día con sus lugares libres sobre el cupo máximo y los ocupados; los días completos dicen "Completo" y su botón queda deshabilitado, y al tocar un día se elige como fecha. Los números salen del backend (`CapacityService`, la misma regla que valida la reserva): el frontend no calcula cupo.
+
+
+* **Qué se muestra y cuándo:** la respuesta se guarda con una clave por fecha y egreso, así que nunca se ve el resultado de una consulta anterior con otra fecha, y una respuesta vieja que llega tarde se descarta. Con la consulta en curso aparece "Consultando la disponibilidad…" y, si falla, "No pudimos consultar la disponibilidad. Podés continuar: el cupo se confirma al reservar." con un botón "Reintentar". Con la disponibilidad ya consultada, el formulario no deja seguir con un día completo ("Ese día está completo. Elegí otro día de la lista.") ni con más personas que los lugares que quedan en la estadía; si no se pudo consultar, decide el backend al reservar.
+
+
+* **Cartel de contacto (31.3):** `components/CartelContacto.tsx` muestra "¿No te llegó el mail? Contactanos", con el enlace a `/contacto`. Está en la pantalla del botón de arrepentimiento (`Arrepentimiento.tsx`), porque los enlaces llegan por correo, y en la del QR tras el pago (`PagoExito.tsx`). El texto va completo y el enlace dice a dónde lleva, así no depende del color ni de un ícono.
+
+
+* **Formulario de Contacto (31.5):** `pages/Contacto.tsx` y `lib/contacto.ts`. Valida nombre, correo y mensaje en el cliente con las mismas reglas que el backend (`MENSAJE_MIN` y `MENSAJE_MAX`), envía a `POST /contacto` y muestra los estados enviando, éxito (`role="status"`, con "Enviar otro mensaje") y error, sin `alert()`. Si el envío falla conserva lo escrito para reintentar; en 429, 502 y 503 muestra el motivo que explica el backend y en 422, un mensaje genérico. Los datos de contacto (teléfono, correo y dirección) salen de `CAMPING` (`VITE_CAMPING_*`), no están escritos en el componente.
+
+
+* **Límite de envíos:** `services/contacto_service.py` lleva el límite en la memoria del proceso: 5 mensajes cada 10 minutos por visitante y 30 por hora en total, con ventana deslizante. Sirve mientras el backend corra en un solo proceso (hoy, un `uvicorn` en Render): se reinicia con cada reinicio del servicio y no se comparte entre procesos o instancias, así que con varios el límite real sería el de uno multiplicado por su cantidad. Detrás del proxy de Render hay que poner `CONTACTO_IP_DESDE_PROXY=true`; la IP del visitante es el último valor de `X-Forwarded-For`, porque los anteriores los puede escribir el propio visitante.
+
+
+* **Teléfono (31.6):** el pie (`Footer.tsx`) y la pantalla Contacto muestran `CAMPING.telefono` como enlace `tel:` (sin espacios), a partir de `VITE_CAMPING_TELEFONO`; si la variable está vacía, no aparece. No hizo falta cambiar código: ya se mostraba y faltaba cargar la variable en Vercel. Como Vite la incorpora al compilar, después de cambiarla hay que volver a desplegar.
+
 
 
 
@@ -725,6 +762,9 @@ Se consolidó un esfuerzo masivo de aserción elevando la calidad técnica de la
 
 
 * La cobertura general subió del 78.11% al 91.11% testeando a fondo el endpoint masivo `/bulk-sync` y la paginación de `/bootstrap`.
+
+
+* Las pruebas de las Issues 14 (reservas con personas, descuentos y cotización), 17 (pagos), 25 (botón de arrepentimiento) y 31 (precios, cupo y contacto) están en la [Guía de Pruebas](./testing_guide.md), secciones 1.11 a 1.14 y 2.11 a 2.14.
 
 
 

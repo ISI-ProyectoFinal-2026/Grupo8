@@ -9,13 +9,15 @@ Esta guía explica cómo utilizar la plataforma Qamp desde tres perspectivas: el
 El usuario puede ingresar a la plataforma y utilizar el buscador para armar su reserva.
 Para iniciar, se ingresan la fecha deseada, la cantidad de personas y el tipo de reserva. Los tipos y sus precios los define el administrador: cada uno indica si se cobra por persona (por ejemplo, Carpa) o por noche (por ejemplo, Cabaña), y cuántas personas admite como máximo.
 También se indica la cantidad de noches. En los tipos por persona se puede poner 0 para pasar el día; los tipos que se cobran por noche piden al menos una.
-La pantalla siguiente muestra un resumen con el tipo, el precio y, en la cabaña, el total estimado (precio × noches). La disponibilidad se confirma al reservar: si ya no hay lugar, el sistema lo avisa en ese momento.
+Debajo del formulario, la lista de disponibilidad muestra los lugares libres del día elegido y de los 6 días siguientes. Un día que ya no tiene lugar dice "Completo" y no se puede elegir; al tocar un día de la lista, queda como fecha de ingreso. Cuando se indican las noches, un mensaje dice cuántos lugares quedan para toda la estadía (por ejemplo, "Para tu estadía del … al … quedan N lugares") y avisa si las personas indicadas son más de las que quedan. Si la consulta falla, la web lo avisa ("No pudimos consultar la disponibilidad. Podés continuar: el cupo se confirma al reservar.") y ofrece "Reintentar".
+La pantalla siguiente muestra un resumen con el tipo, el precio y, en la cabaña, el total estimado (precio × noches). El cupo se vuelve a controlar al reservar: si en ese momento ya no hay lugar, el sistema lo avisa.
 
 ### 1.2. Proceso de Reserva y Pago
 
 Una vez confirmada la disponibilidad, el cliente avanza al formulario de reservas.
 El sistema genera dinámicamente los campos para ingresar los datos (nombre, edad y condición) de cada persona según la cantidad de visitantes declarada.
-Si el tipo elegido se cobra por noche (por ejemplo, una cabaña), solo se piden el nombre del titular y la cantidad de personas. El total es el precio por noche multiplicado por las noches, sin descuentos por persona. Si no quedan unidades libres en alguna de las noches elegidas, la reserva no se puede hacer.
+Si el tipo elegido se cobra por noche (por ejemplo, una cabaña), solo se piden el nombre del titular, la cantidad de personas y, si se quiere, el DNI del titular. El total es el precio de la unidad multiplicado por las noches. Si el titular es socio con la cuota al día, se le aplica el descuento de socio sobre ese total: con la sesión iniciada el DNI ya aparece cargado, y sin sesión se puede escribir y el sistema lo verifica. Si el DNI no corresponde a un socio, o su membresía está vencida, la web lo avisa y no se puede seguir con ese DNI (se puede borrar para reservar sin descuento). Si no quedan unidades libres en alguna de las noches elegidas, la reserva no se puede hacer.
+Si el tipo se cobra por persona (por ejemplo, una carpa), cada persona paga el precio del tipo por cada noche de la estadía: el total es precio × personas × noches. Si se viene por el día (0 noches) se cobra una sola jornada. Los descuentos de cada persona se calculan sobre lo que le corresponde por todas las noches, y a cada persona se le aplica un solo descuento, el mayor que le corresponda.
 Si un visitante se identifica como "Socio", el campo de "DNI" se vuelve obligatorio y el sistema verifica que corresponda a un socio con la cuota al día; si no es así, no se puede continuar con la reserva.
 Si quien reserva es un socio con la sesión iniciada, sus datos ya aparecen cargados.
 El correo electrónico se escribe dos veces para evitar errores, ya que es la dirección a la que llega el código QR.
@@ -46,6 +48,14 @@ Cualquier persona puede cancelar una reserva sin iniciar sesión:
 5. Se muestra el resultado y un código de gestión, que también llega por correo. Las demás reservas no cambian.
 
 Dentro de los 10 días corridos desde que se hizo la reserva, y hasta el día anterior al ingreso, se devuelve el total. Fuera de ese plazo rigen las condiciones de cancelación del camping. La misma regla vale para los socios que cancelan desde "Mis Reservas". El correo con el QR también trae el enlace al botón de arrepentimiento.
+
+### 1.3.2. Contacto con el camping
+
+Si hay una consulta o algo no funciona (por ejemplo, no llegó el correo con el QR o con los enlaces de arrepentimiento), la sección "Contacto" tiene un formulario con nombre, correo y mensaje. El mensaje debe tener entre 10 y 2000 caracteres. Al enviarlo, la pantalla confirma "¡Mensaje enviado! Te vamos a responder por correo lo antes posible." y ofrece "Enviar otro mensaje". El camping responde al correo que se indicó.
+
+* **Si falla el envío:** el texto escrito se conserva y se muestra el motivo, para poder reintentar sin volver a escribirlo. Hay un límite de envíos por persona: si se supera, la web pide esperar unos minutos.
+* **Acceso rápido:** las pantallas del botón de arrepentimiento y del QR después del pago incluyen el aviso "¿No te llegó el mail? Contactanos", que lleva directo a este formulario.
+* **Otros datos de contacto:** la sección y el pie de página muestran el correo, la dirección y, si el camping lo tiene cargado, el teléfono (un enlace que llama desde el celular).
 
 ## 1.4. Recepción de la Credencial de Acceso
 
@@ -159,7 +169,7 @@ La sección "Gestión de reservas" muestra todas las reservas, las más nuevas p
 
 * **Buscar:** por nombre del titular, email o número de reserva, sin importar acentos ni mayúsculas.
 * **Filtrar:** por estado de pago, estado de la reserva, fechas de ingreso y socio o visitante. Los filtros se pueden combinar.
-* **Ver detalle:** abre una ventana con las personas de la reserva, el tipo de reserva, los pagos de Mercado Pago (con la devolución, si la hubo) y si ya ingresó al camping.
+* **Ver detalle:** abre una ventana con las personas de la reserva, el tipo de reserva, los pagos de Mercado Pago (con la devolución, si la hubo) y si ya ingresó al camping. Si la reserva tuvo descuento, muestra el importe descontado y el porcentaje ("Descuento"); en las reservas de cabaña hechas por un socio, también su "DNI del titular". En "Mis Reservas", el cliente ve "Descuento: -$…" en cada reserva que lo tuvo.
 
 La pantalla es solo de consulta: desde ahí no se modifica ninguna reserva.
 
@@ -232,3 +242,13 @@ La sección "Tipos de reserva" lista todo lo que se puede reservar desde la web,
 * **Nuevo tipo / Editar:** nombre, forma de cobro ("Por persona" o "Por unidad y por noche"), precio, máximo de personas por reserva y, en los tipos por unidad, la cantidad de unidades por noche (vacío significa sin límite). El nombre no se puede repetir.
 * **Desactivar / Activar:** un tipo desactivado deja de ofrecerse en la web, pero las reservas que ya lo usan no cambian. Los tipos no se borran.
 * Cambiar el precio de un tipo no modifica las reservas ya hechas: cada una conserva el precio que tenía al reservarse.
+
+### 3.10. Descuentos
+
+La sección "Descuentos" (`/admin/descuentos`) define los descuentos que se aplican en las reservas de la web y en el registro manual de la app del guardia. La tabla muestra el descuento, a quién aplica ("Socios" o un rango de edad), el porcentaje y el estado, con las acciones "Editar" y "Activar" o "Desactivar".
+
+* **Nuevo descuento / Editar:** código (solo minúsculas, números y guion bajo, de 2 a 30 caracteres y comenzando con una letra; después de creado no se puede cambiar), nombre, "Aplica a" ("Socios" o "Rango de edad"), porcentaje de descuento (de 0 a 100, hasta dos decimales) y, en los de rango de edad, edad mínima y máxima. El casillero "Activo" define si se ofrece.
+* **Desactivar / Activar:** un descuento desactivado deja de aplicarse, pero no se borra. Los descuentos no se eliminan.
+* **Qué pasa con lo ya reservado:** cambiar un descuento no modifica las reservas existentes: cada una conserva el porcentaje que tenía al reservarse.
+* **Cómo se combinan:** a cada persona se le aplica un solo descuento, el mayor entre el de socio y el de su rango de edad; no se suman.
+* **App del guardia:** los descuentos activos también se descargan al celular del guardia durante la preparación del turno, para el registro manual sin conexión.

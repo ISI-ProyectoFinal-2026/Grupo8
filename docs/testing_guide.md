@@ -83,6 +83,44 @@ Se ejecutan desde `backend/`: `pipenv run pytest tests/test_ingresos_clonacion.p
   * *Historial:* 401 y 403, pendientes y resueltos con sus datos, cada intento vinculado a su resolución, filtro por estado (422 si es desconocido), filtro por fechas con el día de Buenos Aires y los dos extremos incluidos, 422 si `desde` es posterior a `hasta`, orden del más nuevo al más viejo y paginación con un total que no depende de la página.
 * **30.6, `tests/test_admin_ingresos_api.py`:** titular, tipo de reserva y DNI de un ingreso web; que el monto cobrado no cuente pagos sin aprobar y reste lo devuelto (es la prueba que falla si se quita ese filtro); reservas sin pagos o sin tipo; que no se sumen pagos de otra reserva; nombre, DNI, forma de pago y monto de un manual; manual sin nombre; `admitido = false`; y varios ingresos de la misma reserva con el mismo monto.
 
+### 1.11. Reservas con Personas, Descuentos y Cotización (Issue 14)
+
+Se ejecutan desde `backend/`: `pipenv run pytest tests/test_reserva_personas.py tests/test_descuentos.py tests/test_descuentos_publicos_api.py tests/test_cotizacion.py tests/test_pricing_service.py tests/test_reservas_sin_cuenta.py tests/test_usuario_prueba.py`.
+
+* **14.1, `tests/test_reserva_personas.py`:** se guardan los datos de todas las personas; cada una conserva su precio base, descuento y precio final; el monto total es la suma de lo que paga cada una; la respuesta devuelve las personas; un mismo DNI puede estar en reservas distintas; si falla el guardado de una persona no se crea nada (transacción única); al borrar la reserva se borran sus personas; el listado devuelve las personas y las reservas anteriores quedan sin ellas.
+* **14.2, `tests/test_descuentos.py` y `tests/test_descuentos_publicos_api.py`:** sin token 401, con token inválido 401 y con un rol que no es administrador 403 (sin crear nada); el administrador lista, crea (por edad y para socios), modifica y activa o desactiva; no existe una ruta para borrar; el código se recorta pero no se acepta con mayúsculas y uno repetido devuelve 409. El endpoint público de descuentos devuelve solo los activos, con lo necesario para calcular y sin exponer ids ni pedir autenticación.
+* **14.3, `tests/test_pricing_service.py` y `tests/test_cotizacion.py`:** el visitante paga el precio base, el socio recibe el descuento de la tabla (no de la configuración) y los límites de edad son inclusivos; los descuentos no se acumulan (se aplica el mayor y, en un empate, el de código menor); el importe se redondea por persona. `POST /reservas/cotizar` es público, detalla el precio de cada persona, no guarda ninguna reserva, no toma ningún importe del cliente y rechaza datos inválidos con 422; el total cotizado es el de la reserva y el que se manda a Mercado Pago.
+* **14.4 y 14.5, `tests/test_reservas_sin_cuenta.py` y `tests/test_usuario_prueba.py`:** un visitante sin sesión puede reservar y la reserva se guarda sin usuario; con sesión queda asociada al usuario del token y el `user_id` que manda el cliente no se usa; un token inválido, vencido o de un usuario inexistente devuelve 401 y no crea la reserva; sin sesión se siguen validando los datos y controlando la capacidad, y el precio sale del backend; "Mis reservas" exige sesión. El usuario de prueba es idempotente y no está disponible en producción.
+
+### 1.12. Pagos de Mercado Pago (Issues 17 y 21)
+
+Se ejecutan desde `backend/`: `pipenv run pytest tests/test_registro_pagos.py tests/test_confirmacion_pago.py tests/test_confirmacion_pago_resend.py tests/test_avisos_autenticos.py tests/test_payments_reserva.py tests/test_plazo_de_pago.py tests/test_estado_pago_retorno.py tests/test_descarga_qr.py tests/test_pago_exitoso_integracion.py`.
+
+* **17.1, `tests/test_registro_pagos.py`:** un pago aprobado queda registrado; uno repetido actualiza el mismo registro; uno rechazado se registra sin confirmar la reserva; la respuesta de Mercado Pago se guarda sin datos sensibles y se descartan los campos desconocidos; la reconciliación registra todos los intentos; el webhook y la reconciliación del mismo pago dejan una sola fila; un pago de una reserva inexistente se registra sin reserva; una respuesta sin id no se registra.
+* **17.2, `tests/test_confirmacion_pago.py` y `tests/test_confirmacion_pago_resend.py`:** el webhook y la reconciliación confirman la reserva y envían el correo con el QR; un aviso repetido no reenvía el correo; el tipo del QR sale de las personas de la reserva; el correo lleva los datos de la reserva y el QR adjunto como PNG, firmado en un JWT; un pago rechazado no envía correo ni genera QR; si Resend falla, el pago igual queda confirmado.
+* **17.3, `tests/test_avisos_autenticos.py`:** un aviso con firma válida se procesa y con firma inválida no; sin clave secreta configurada se rechazan los avisos; un importe distinto al de la reserva no confirma y registra el pago; la reconciliación exige sesión y solo la puede pedir el dueño de la reserva.
+* **17.5 y direcciones de Mercado Pago, `tests/test_plazo_de_pago.py` y `tests/test_payments_reserva.py`:** el vencimiento es la fecha de la reserva más el plazo; solo se cancelan las pendientes fuera de plazo y una reserva dentro del plazo sigue ocupando cupo; la preferencia vence con la reserva y excluye el efectivo. Además, la preferencia cobra el monto guardado en la reserva y las direcciones (`back_urls`, `notification_url`, `auto_return`) salen de la configuración, sin direcciones fijas en el código: con el backend local no se envía `notification_url` y con el frontend local no se envía `auto_return`.
+* **Retorno de Mercado Pago, `tests/test_estado_pago_retorno.py`, `tests/test_descarga_qr.py` y `tests/test_pago_exitoso_integracion.py`:** el estado del pago confirma la reserva una sola vez, no devuelve datos personales, ignora el pago de otra reserva y deja en revisión un importe distinto; el QR descargable usa el mismo `jti` que el del correo, solo lo descarga el dueño (o el visitante con un pago aprobado de esa reserva) y no existe para reservas sin pagar o canceladas; la integración de pago exitoso recorre el flujo completo.
+* **21.1 y 21.2:** la prueba con las credenciales de prueba en el entorno publicado y el despliegue final se verifican a mano con las listas de comprobación de [deployment.md](./deployment.md); no tienen tests automáticos propios.
+
+### 1.13. Botón de Arrepentimiento (Issue 25)
+
+Se ejecutan desde `backend/`: `pipenv run pytest tests/test_arrepentimiento.py tests/test_cancelacion_reservas.py`.
+
+* **25.1 y 25.2, `tests/test_arrepentimiento.py`:** un correo sin reservas recibe exactamente la misma respuesta que uno con reservas (no se puede averiguar qué correos existen) y no envía nada; uno con dos reservas recibe un enlace por reserva; solo se listan reservas pagadas y próximas; un correo inválido devuelve 422. El token válido devuelve las condiciones de la reserva y confirmar cancela solo la reserva del enlace; un token vencido, con la firma alterada o que no corresponde devuelve 401, uno de otra reserva no cancela la del mismo correo, un token reutilizado no devuelve el dinero dos veces y una reserva fuera de plazo no se cancela; el correo de cancelación informa el código de gestión y el correo del QR incluye el enlace al botón de arrepentimiento.
+* **Plazo, `tests/test_cancelacion_reservas.py`:** los casos del arrepentimiento (reserva fuera de plazo, creada con una `fecha_reserva` de más de 10 días atrás) y de la cancelación del socio.
+* **25.3:** el recorrido completo (solicitud, enlace por correo y confirmación) está en la sección 3.5.1.
+
+### 1.14. Precios, Cupo y Contacto de la Web (Issue 31)
+
+Se ejecutan desde `backend/`: `pipenv run pytest tests/test_reserva_por_tipo.py tests/test_pricing_service.py tests/test_descuento_socio_cabana.py tests/test_disponibilidad.py tests/test_contacto.py`.
+
+* **31.1, `tests/test_reserva_por_tipo.py` y `tests/test_pricing_service.py`:** la carpa cobra precio × personas × noches y una jornada si es por el día; cotizar da lo mismo que crear la reserva; sin fechas se cobra una jornada; las fechas se controlan igual al cotizar y al reservar; sin tipo también se cobra por noche. El redondeo se hace por persona sobre el subtotal ya multiplicado.
+* **31.2, `tests/test_descuento_socio_cabana.py`:** la cabaña sin DNI no tiene descuento; con el DNI de un socio vigente se descuenta sobre precio × noches y la reserva guarda el DNI y el porcentaje; un DNI en blanco se trata como no enviado; uno que no es socio vigente rechaza la reserva sin guardar nada (y con el mismo error al cotizar); una membresía que vence hoy todavía da descuento; el DNI del titular no se acepta junto con `personas`.
+* **31.4, `tests/test_disponibilidad.py`:** un día sin reservas tiene todo el cupo libre, uno parcial informa la cantidad exacta y uno que llegó al cupo figura como completo; una ocupación mayor al cupo no da lugares negativos; sin indicar los días devuelve una semana; cada día coincide con `lugares_ocupados` de `CapacityService` (incluido el día de egreso); el cupo máximo es el que se vende por la web; las reservas canceladas y las pendientes vencidas no ocupan lugar y las pendientes dentro del plazo sí; la consulta no pide sesión, no modifica nada y no trae datos de las reservas; una fecha pasada, mal escrita o ausente, una cantidad de días fuera de límites, un egreso anterior al ingreso o una estadía más larga que el máximo devuelven 422; y un día completo también se rechaza al crear la reserva.
+* **31.5, `tests/test_contacto.py`:** el envío con datos válidos responde 202; el correo lleva los datos del visitante, responde a él y va al destinatario de la configuración (no al que mande el frontend); el contenido se escapa en el HTML; los campos inválidos o ausentes se rechazan sin enviar; los espacios de los bordes se ignoran; si Resend falla no se informa éxito y la clave no aparece en respuestas, logs ni OpenAPI; sin destinatario configurado responde 503 y no envía. Cubre además el límite de envíos: se informa al superar el límite por visitante, los mensajes rechazados por validación no lo gastan, se libera al pasar la ventana, el tope global corta aunque cambie la IP y detrás del proxy se usa la última IP de `X-Forwarded-For`, no la que escribe el visitante (sin proxy se ignora).
+
+
 ## 2. Pruebas de Frontend (`vitest`)
 
 La PWA emplea `vitest` para ejecutar pruebas unitarias y de integración que validan el comportamiento desconectado de la red, la criptografía en el navegador y el motor transaccional local.
@@ -194,6 +232,32 @@ Se ejecutan desde `frontend/pwa-acceso`: `npx vitest run <archivo>`.
 3. *Incidente:* sincronizar el mismo QR desde dos dispositivos. En "Alertas" deben verse los dos escaneos con su hora y su celular. Probar las tres decisiones en incidentes distintos y comprobar que el monitor de ocupación cambia como corresponde.
 4. *Historial de incidentes:* el incidente resuelto aparece con su decisión y quién lo resolvió; filtrar por estado y por fecha.
 5. *Historial de ingresos:* abrir "Ver detalle" con el mouse y con el teclado (Enter, y Escape para cerrar), en un ingreso web y en uno manual.
+
+### 2.11. Reservas, Descuentos y Cotización (Issue 14)
+
+* **`src/pages/Reservas.test.tsx`, `src/pages/ReservasPorUnidad.test.tsx` y `src/lib/cotizacion.test.ts`:** el formulario cotiza con el backend (no calcula precios ni descuentos), muestra el subtotal, el descuento y el total que devuelve, y reserva sin cuenta.
+* **`src/lib/misReservas.test.ts` y `src/pages/MisReservas.test.tsx`:** el listado de reservas muestra las personas y el descuento aplicado.
+* **`src/lib/descuentos.test.ts` y `src/pages/admin/Descuentos.test.tsx`:** validaciones del formulario de descuentos del panel (código, porcentaje de 0 a 100 y edades), alta, edición y activación o desactivación.
+* **`src/lib/validaciones.test.ts`:** el teléfono ya no se pide en el formulario de reserva.
+
+### 2.12. Pagos (Issues 17 y 21)
+
+* **`src/components/CuentaRegresiva.test.tsx` y `src/pages/PagarReserva.test.tsx`:** la cuenta regresiva del plazo de pago, el botón "Ir a pagar" y el vencimiento de la reserva.
+* **`src/pages/PagoExito.test.tsx` y `src/pages/PagoRechazado.test.tsx`:** la pantalla de éxito consulta el estado real del pago (muestra "Estamos confirmando tu pago" mientras no esté confirmado) y ofrece la descarga del QR; en el rechazo, "Intentar nuevamente" vuelve a pagar con el tiempo que queda.
+
+### 2.13. Botón de Arrepentimiento (Issue 25)
+
+* **`src/pages/Arrepentimiento.test.tsx` y `src/lib/arrepentimiento.test.ts`:** la solicitud con el correo (siempre el mismo mensaje de respuesta), el enlace con token válido, vencido o inválido, y la confirmación.
+* **`src/pages/CancelarReserva.test.tsx` y `src/components/DialogoCancelacion.test.tsx`:** las condiciones de la cancelación y el diálogo de confirmación.
+* **E2E:** `arrepentimiento.spec.ts` (sección 3.5.1).
+
+### 2.14. Precios, Cupo y Contacto de la Web (Issue 31)
+
+* **`src/components/CartelContacto.test.tsx`:** el aviso "¿No te llegó el mail? Contactanos" con su enlace a `/contacto`.
+* **`src/pages/Home.test.tsx` y `src/lib/disponibilidad.test.ts`:** la lista de días con su cupo, los días completos deshabilitados, el mensaje de la estadía, el estado de error con "Reintentar", el bloqueo de un día completo al enviar y el descarte de respuestas viejas.
+* **`src/pages/Contacto.test.tsx` y `src/lib/contacto.test.ts`:** validación del formulario con los límites de 10 a 2000 caracteres, estados enviando, éxito y error, conservación del texto ante un fallo y bloqueo del doble envío.
+* **`src/components/layout/Footer.test.tsx`:** el teléfono se muestra como enlace `tel:` solo si está configurado.
+
 
 ## 3. Pruebas End-to-End (E2E) y Dispositivos Reales
 
@@ -528,7 +592,7 @@ El sistema valida ambas bases de código antes de cualquier integración en la r
 
 * El flujo consta de dos *jobs* paralelos (`backend-tests` y `frontend-tests`), eliminando la necesidad de archivos separados.
 
-* **Job Backend:** Levanta un servicio auxiliar de PostgreSQL 15 con credenciales de prueba e inicializa un chequeo de salud continuo (`pg_isready`). Instala Pipenv y ejecuta el script de generación de claves ES256 antes de correr `pytest`.
+* **Job Backend:** Levanta un servicio auxiliar de PostgreSQL 15 con credenciales de prueba e inicializa un chequeo de salud continuo (`pg_isready`). Instala Pipenv y ejecuta el script de generación de claves ES256 antes de correr `pytest`. Define variables de entorno ficticias para todos los pasos (`AUTH_SECRET_KEY`, `ARREPENTIMIENTO_SECRET_KEY`, y valores de prueba de Mercado Pago y Resend): ambos servicios están mockeados en los tests, así que nunca se hacen pagos ni se envían correos reales. Un test que intente salir a la red no deja el job colgado (`timeout-minutes: 15`).
 
 * **Job Frontend:** Emplea Node.js 20.19.0, instala dependencias estructuradas (`npm ci`), corre el lint de accesibilidad (`npm run lint:a11y`), compila la validación estricta de TypeScript (`npm run build`) y ejecuta toda la suite de `vitest` en memoria usando `fake-indexeddb` sin requerir base de datos externa.
 

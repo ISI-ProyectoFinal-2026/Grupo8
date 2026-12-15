@@ -28,7 +28,7 @@ Para inicializar y probar el proyecto en un entorno de desarrollo, el sistema ho
 
 El proyecto utiliza GitHub Actions (`.github/workflows/test.yml`) para automatizar la ejecución de pruebas antes de cualquier integración en las ramas `main` o `dev`.
 
-* **Job del Backend:** Se ejecuta en una imagen `ubuntu-latest` instanciando un contenedor efímero de `postgres:15` en el puerto 5435 con credenciales de prueba. Configura el entorno Python 3.13.7, instala dependencias vía Pipenv, ejecuta el generador de claves efímeras y finalmente corre la suite de `pytest` exigiendo una cobertura mínima del 80% (`--cov-fail-under=80`).
+* **Job del Backend:** Se ejecuta en una imagen `ubuntu-latest` instanciando un contenedor efímero de `postgres:15` en el puerto 5435 con credenciales de prueba. Configura el entorno Python 3.13.7, instala dependencias vía Pipenv, ejecuta el generador de claves efímeras y finalmente corre la suite de `pytest` exigiendo una cobertura mínima del 80% (`--cov-fail-under=80`). Define variables de entorno ficticias para todos los pasos (`AUTH_SECRET_KEY`, `ARREPENTIMIENTO_SECRET_KEY`, y valores de prueba de Mercado Pago y Resend): ambos servicios están mockeados en los tests, así que el job nunca hace pagos ni envía correos reales.
 
 * **Job del Frontend:** Se ejecuta en paralelo utilizando la versión Node.js 20.19.0. Instala dependencias con `npm ci` aprovechando la caché, valida la compilación TypeScript mediante `npm run build` y ejecuta la suite de pruebas locales con `vitest` y `fake-indexeddb`.
 
@@ -119,8 +119,11 @@ En producción no se ejecuta el seed de pruebas.
 
 * Mientras no haya un dominio verificado, el remitente es `onboarding@resend.dev` y Resend solo entrega correos al email del dueño de la cuenta (a cualquier otro responde 403). En las pruebas, el email del titular de la reserva tiene que ser ese.
 * Para enviar a cualquier destinatario hace falta un dominio propio verificado en Resend (registros SPF y DKIM en el DNS del dominio).
+* **Formulario de Contacto (Issue 31.5):** envía los mensajes con Resend desde `CONTACTO_EMAIL_REMITENTE` hacia `CONTACTO_EMAIL_DESTINO`. Con el remitente por defecto (`onboarding@resend.dev`) Resend solo entrega al correo del dueño de la cuenta, así que, mientras no haya un dominio verificado, el destino tiene que ser ese correo. Si `CONTACTO_EMAIL_DESTINO` está vacío, el formulario responde 503 ("El formulario de contacto no está disponible por el momento") y no envía nada; si Resend rechaza el envío, responde 502.
 
 ## 5. Prueba del pago con el sandbox (sub-issue 21.1)
+
+Esta prueba se planificó primero como la sub-issue 17.6 ("Prueba con el sandbox en un entorno publicado") y se resolvió acá, en la 21.1. La verificación de `auto_return` (vuelta automática a la web tras el pago) quedó pendiente en la 17.4 hasta tener un frontend publicado: se comprobó en esta prueba.
 
 Fecha: 14/11/2026 · Backend: https://qamp.onrender.com · Frontend: https://grupo8.vercel.app
 
@@ -176,6 +179,20 @@ Se reutilizó el entorno de la 21.1 (Render, Neon y Vercel) como producción, co
 - [x] Reserva pagada con el sandbox (titular `APRO`): webhook recibido y correo con el QR.
 - [x] Escaneo del QR desde la app del guardia.
 - [x] Monitor del panel: la ocupación sube con el ingreso.
+
+### 6.4. Variables agregadas después del despliegue final (Issue 31)
+
+La Issue 31 sumó variables al entorno publicado. Son configuración y no se guardan en el repositorio.
+
+| Dónde | Variable | Valor y uso |
+|---|---|---|
+| Render | `CONTACTO_EMAIL_DESTINO` | Correo del camping que recibe los mensajes del formulario de Contacto. |
+| Render | `CONTACTO_EMAIL_REMITENTE` | Remitente de esos correos (de un dominio verificado en Resend, o el de prueba de Resend). |
+| Render | `CONTACTO_IP_DESDE_PROXY` | `true`: Render es un proxy y el límite de envíos debe tomar la IP del visitante de `X-Forwarded-For`. |
+| Vercel | `VITE_CAMPING_TELEFONO` | Teléfono del camping, que se muestra en el pie y en Contacto. Vite lo incorpora al compilar: hay que volver a desplegar después de cargarla. |
+
+* **Confirmación de la carga en Render:** la descripción del PR #360 indica que las variables `CONTACTO_*` quedaron cargadas; el valor de cada una no se documenta.
+* **Teléfono en Vercel:** la sub-issue 31.6 no cambió código: el pie ya mostraba el teléfono si la variable estaba configurada y lo que faltaba era cargarla en Vercel. Carga y nuevo despliegue confirmados: 18/11/2026.
 
 ### 6.3. Observaciones
 

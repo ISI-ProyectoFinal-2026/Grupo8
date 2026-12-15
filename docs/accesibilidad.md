@@ -41,10 +41,19 @@ Este documento anota qué se hizo en cada app y las diferencias con WCAG 2.2 AA 
 
 | Pantalla | Diferencia | Motivo |
 |---|---|---|
-| Contacto | El formulario no envía nada (muestra un `alert()`) y usa la validación del navegador | Es una pantalla de demostración. Cuando se conecte a un servicio real, debe usar `ErrorDeCampo` como las demás |
 | Mis reservas | "Ver detalle" de las finalizadas no hace nada | Pantalla de detalle no definida |
 | Cancelar reserva (`/cancelar-reserva`) | La prueba de axe no la recorre | Necesita un enlace válido del correo. La recorre la prueba E2E del botón de arrepentimiento (25.3); `/arrepentimiento` sí está en la prueba de axe |
 | Selector de fecha | El calendario lo dibuja el navegador | Su accesibilidad depende del navegador (WCAG lo permite para controles nativos) |
+
+---
+
+## Ajustes posteriores (Issue 31)
+
+| Sub-issue | Pauta | Cómo se cumple |
+|---|---|---|
+| 31.3 Cartel de contacto | 1.4.1 Uso del color, 2.4.4 Propósito de los enlaces, 2.4.7 Foco visible, 2.5.8 Tamaño del objetivo | El aviso "¿No te llegó el mail? Contactanos" es un `aside` con nombre (`aria-labelledby`). El enlace dice a dónde lleva con un texto solo para lectores de pantalla ("abre la pantalla de contacto del camping"), está subrayado (no depende del color), muestra el anillo de foco y tiene alto suficiente para tocarlo |
+| 31.4 Disponibilidad por día | 1.3.1 Información y relaciones, 1.4.1, 4.1.2 Nombre, función y valor, 4.1.3 Mensajes de estado, 2.5.8 | La lista es una `section` con título asociado y `aria-busy` mientras consulta. "Consultando…" y el mensaje de la estadía se anuncian con `role="status"` y el error de la consulta con `role="alert"`. Cada día es un botón con `aria-pressed` (y "(día elegido)" solo para lectores de pantalla) y los días completos quedan deshabilitados con el texto "Completo" y "(no se puede elegir)" para lectores: no se indican solo con color. Los botones miden al menos `min-h-11` |
+| 31.5 Formulario de Contacto | 3.3.1 Identificación de errores, 3.3.2 Etiquetas, 4.1.3 | Los errores de nombre, correo y mensaje se muestran con `ErrorDeCampo`, asociados a su campo, en lugar de la validación del navegador. El resultado del envío (éxito o error) se anuncia con `role="status"` y no usa `alert()` |
 
 ## Panel de administración (27.3)
 
