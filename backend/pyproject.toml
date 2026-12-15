@@ -20,6 +20,8 @@ omit = [
     "seed_qr.py",
     "seed_usuario_prueba.py",
     "generar_qr_test.py",
+    # Scripts de la prueba de carga con Locust (Issue 32.4): no forman parte de la aplicación
+    "load_tests/*",
     "tests/*",
     "*/test_*.py",
 ]
