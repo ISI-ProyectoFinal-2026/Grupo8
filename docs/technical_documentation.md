@@ -215,6 +215,13 @@ La PWA emplea IndexedDB envuelta en promesas con la librería Dexie.js (archivo 
 * Al detectar un QR válido, la base local realiza una transacción indivisible (ACID): revisa si el identificador `jti` ya existe en `ingresos_pendientes` para evitar lectura múltiple, suma la cantidad de personas al aforo local y registra el ticket. Si la lectura excede la capacidad o la transacción falla por error de hardware, Dexie ejecuta un *rollback* de los datos.
 
 
+* **Sin conexión no se muestra la ocupación (Issue 30.1):** el contador local (`configuracion.ocupacion_actual`) solo suma los escaneos de ese celular, así que sin Internet no es la ocupación real. `ControlAcceso.tsx` usa `useConexion` y, con `enLinea` en falso, reemplaza el bloque de capacidad por "Sin conexión" (`role="status"`), sin porcentaje ni lugares. El cupo se sigue controlando por debajo, con la última cuenta guardada, y el botón de escaneo se bloquea igual cuando el camping está lleno. Si el celular nunca descargó la capacidad máxima, el cartel lo avisa. El monitor del panel (`useOcupacion.ts`) hace lo mismo: el estado `sin_conexion` se activa con el evento `offline` del navegador o con un `TypeError` de `fetch` (servidor inalcanzable), y descarta el valor para que, al volver la red, no aparezca uno viejo antes de la respuesta nueva.
+
+
+* **Ocupación real al sincronizar (Issue 30.2):** `syncService.actualizarOcupacion()` pide `GET /api/v1/ocupacion` con el token del guardia (el endpoint se abrió al rol `SEGURIDAD`) y reemplaza el contador local con `dbService.reemplazarOcupacionConServidor()`. Al valor del servidor se le suman las personas que siguen en la cola (`sincronizado = false`), porque el servidor todavía no las cuenta; todo va en una transacción de Dexie junto con la cola, así un escaneo que se guarde en ese momento no se pierde. Se ejecuta al terminar cada envío, con la cola vacía (al abrir la app, al volver `online` y en el chequeo periódico) y con el botón "Sincronizar ahora" (`sincronizarAhora()`, que con la cola vacía igual lee la ocupación y avisa `completado` con 0 enviados). Al terminar emite `EVENTO_OCUPACION_ACTUALIZADA` (`lib/eventosSync.ts`) para que el escáner vuelva a leer el contador.
+* **Nunca rompe la sincronización:** `actualizarOcupacion()` no lanza. Sin sesión, sin red o con una respuesta inválida (no entera o negativa) devuelve `false` y el contador queda como estaba; un 401 emite `AUTH_EXPIRED_EVENT`. También actualiza `ultima_sincronizacion`, porque el celular quedó al día con el servidor.
+
+
 
 ### 5.3. Background Sync y Sincronización
 
@@ -253,7 +260,7 @@ La PWA emplea IndexedDB envuelta en promesas con la librería Dexie.js (archivo 
 * **La alerta no se puede pisar:** el estado de la reserva solo cambia por métodos del modelo que se niegan a tocar una reserva en alerta, y la fila se bloquea (`SELECT ... FOR UPDATE`). Un pago que llega durante la alerta se registra, pero no confirma ni cancela la reserva.
 
 
-* **Resolución:** al entrar en alerta se guarda el estado anterior (`estado_antes_alerta`). Cuando el administrador resuelve el incidente, la reserva vuelve a ese estado, ajustado al pago actual, y queda una fila de auditoría en `resoluciones_alerta` con quién resolvió y cuándo.
+* **Resolución:** al entrar en alerta se guarda el estado anterior (`estado_antes_alerta`). Cuando el administrador resuelve el incidente, la reserva vuelve a ese estado, ajustado al pago actual, y queda una fila de auditoría en `resoluciones_alerta` con quién resolvió, cuándo y qué decidió. Qué se admite se explica en [9.7](#97-incidentes-de-qr-duplicado-issue-30).
 
 
 * **Hora del escaneo:** se guarda la hora en que se escaneó, no la de la sincronización, en UTC (`timestamptz`). El sistema confía en el reloj del celular del guardia; ver [zonas-horarias.md](./zonas-horarias.md).
@@ -433,7 +440,7 @@ Las pantallas del cliente, la PWA del guardia y el panel del administrador convi
 * **Agregar una pantalla:** Cada pantalla se registra con una entrada en `pages/admin/routes.tsx` (`path`, `titulo`, `icono`, `element`). El menú y las rutas se arman a partir de esa lista, por lo que no hace falta tocar `App.tsx` ni el layout.
 
 
-* **Pantallas actuales:** Inicio (banner de alertas, monitor de ocupación, personas esperadas y resumen de cobros), Gestión de reservas, Socios, Descuentos, Historial de ingresos, Egresos, Alertas, Tipos de reserva y Configuración. Las entradas con `alPie: true` (hoy, Configuración) se muestran al final del menú, encima de "Cerrar sesión".
+* **Pantallas actuales:** Inicio (banner de alertas, monitor de ocupación, personas esperadas y resumen de cobros), Gestión de reservas, Socios, Descuentos, Historial de ingresos, Egresos, Alertas, Historial de incidentes, Tipos de reserva y Configuración. Las entradas con `alPie: true` (hoy, Configuración) se muestran al final del menú, encima de "Cerrar sesión".
 
 
 * **Instalable (Issue 23.1):** el panel se puede instalar como app separada de la del guardia. Mientras está abierto, `hooks/useManifest.ts` cambia el manifest de la página por `public/manifest-admin.webmanifest` ("Qamp Admin", `start_url` y `scope` en `/admin/`). El service worker sigue siendo uno solo para todo el sitio.
@@ -506,7 +513,10 @@ Permite al administrador saber cuántas personas hay dentro del camping y cuánt
 * **Personas por ingreso:** Los ingresos con QR guardan la cantidad que trae el token y los manuales la que anota el guardia. Los registros anteriores sin cantidad cuentan como 1 persona.
 
 
-* **QR clonados:** No suman, porque el segundo escaneo de un mismo `jti` queda en `conflictos_sincronizacion` y nunca llega a `ingresos_fisicos`.
+* **QR clonados:** No suman mientras el incidente está pendiente, porque el segundo escaneo de un mismo `jti` queda en `conflictos_sincronizacion` y no llega a `ingresos_fisicos`. Si un administrador lo admite (Issue 30.4), se crea un ingreso real y desde ahí cuenta.
+
+
+* **Solo los admitidos (Issue 30.4):** `ingresos_fisicos.admitido` (booleano, `true` por defecto). `personas_dentro()` suma solo los ingresos con `admitido = true`; un ingreso que un administrador decidió no admitir se conserva con `false` y no cuenta. Los ingresos anteriores a la columna quedan en `true`.
 
 
 * **Nunca negativa:** Si se registran egresos antes de que lleguen los ingresos offline, la ocupación queda en 0 hasta que los guardias sincronicen.
@@ -545,6 +555,9 @@ Permite al administrador saber cuántas personas hay dentro del camping y cuánt
 * El Inicio muestra la ocupación sobre la capacidad, el porcentaje y el tramo de la barra reservado al buffer offline. Se actualiza cada 30 segundos y al registrar un egreso.
 
 
+* **Sin conexión (Issue 30.1):** si el panel pierde Internet, el monitor muestra "Sin conexión" y no un número (ver 5.2).
+
+
 * **Banner de alertas (Issue 26.5):** arriba del monitor. Sus cuatro estados (cargando, sin incidentes, error y con incidentes) usan la misma caja con alto mínimo, así la respuesta de la API no desplaza el monitor (CLS).
 
 
@@ -575,13 +588,40 @@ Permite al administrador saber cuántas personas hay dentro del camping y cuánt
 * **Días de Buenos Aires:** `limites_dias_negocio()` (`core/tiempo.py`) convierte el rango en un intervalo semiabierto, de las 00:00 del primer día a las 00:00 del día siguiente al último, con zona. Se compara contra la columna sin envolverla, así el corte cae en la medianoche argentina y se usa el índice.
 
 
-* **Qué no muestra:** los QR rechazados por clonación nunca llegan a `ingresos_fisicos` (quedan en `conflictos_sincronizacion`), por eso no hace falta filtrarlos. Tampoco hay estado de sincronización: el servidor solo conoce lo que ya llegó, y la pantalla lo aclara.
+* **Qué no muestra:** los QR rechazados por clonación no llegan a `ingresos_fisicos` mientras el incidente está pendiente (quedan en `conflictos_sincronizacion`), por eso no hace falta filtrarlos; si un administrador los admite, pasan a ser un ingreso web más. Tampoco hay estado de sincronización: el servidor solo conoce lo que ya llegó, y la pantalla lo aclara. Un ingreso que se resolvió como no admitido (Issue 30.4) sí figura, con `admitido = false`, y la tabla lo marca como "No admitido".
 
 
 * **Tipo de cliente:** con reserva, la misma regla que Gestión de reservas (`es_reserva_de_socio()`); en los manuales, socio si el DNI es de un socio activo.
 
 
 * **Forma de pago y socios no válidos (Issue 29):** cada fila trae `forma_pago` (nula en los QR) y `socio_no_valido`, el texto que deja la revisión de socios al sincronizar un ingreso manual.
+
+
+* **Detalle de cada fila (Issue 30.6):** la misma consulta suma `titular`, `dni`, `tipo_reserva`, `monto_cobrado`, `dispositivo_id` y `admitido`, con *outer joins* a `Reserva` y `TipoReserva`, sin consultas por fila. Los datos salen de la reserva en un ingreso web y de las columnas del propio ingreso en uno manual (`nombre`, `dni`, `monto_cobrado`).
+* **`monto_cobrado` de un ingreso web:** `_cobrado_por_mercado_pago()` suma, por reserva, los `Pago.monto` aprobados menos `monto_devuelto` cuando `devolucion_estado` es `devuelto`, el mismo criterio de [9.3](#93-resumen-de-cobros). Es el cobro de la **reserva**, no del escaneo: dos ingresos de la misma reserva muestran el mismo monto. Sin pagos aprobados es `null`.
+* **Pantalla:** `HistorialIngresos.tsx` agrega las columnas Titular, Tipo de reserva, Monto cobrado y Detalle. "Ver detalle" abre `components/admin/DetalleIngreso.tsx` (diálogo con todos los datos) y, en un ingreso web, "Ver reserva completa" reutiliza el `DetalleReserva` de Gestión de reservas, sin endpoint nuevo.
+
+
+### 9.7. Incidentes de QR Duplicado (Issue 30)
+
+La lógica vive en `services/alerta_clonacion_service.py` y los endpoints en `api/admin_alertas.py`; el detalle de cada ruta está en la [Referencia de la API](./api_reference.md), sección 9.
+
+
+* **No hay una tabla de incidentes.** Un incidente pendiente es una reserva en `ALERTA_CLONACION`; uno resuelto es una fila de `resoluciones_alerta`. Los intentos salen de `ingresos_fisicos` (el que entró) y `conflictos_sincronizacion` (los rechazados).
+
+
+* **Escaneos de un incidente (Issue 30.3):** `intentos_por_reserva()` junta ingresos y conflictos y los ordena por la hora real de escaneo (`fecha_hora_ingreso`, y `fecha_registro` en los conflictos, donde se guarda `fecha_escaneo`), no por la de llegada al servidor: el que se aceptó es el primero en sincronizar, no necesariamente el primero en escanearse. En un empate va primero el aceptado. Cada intento trae el `dispositivo_id` (la PWA lo manda en cada registro de `bulk-sync`; `null` en datos anteriores). La interfaz muestra los primeros 8 caracteres (`nombreDeDispositivo`).
+
+
+* **Tres decisiones (Issue 30.4):** `aplicar_decision()` recibe `ambos`, `uno` (con `intento_id`) o `ninguno`, y en una sola transacción: crea el ingreso de cada intento admitido (`tipo_ingreso = WEB`, sin `jti`, porque el del QR ya lo tiene el ingreso original), marca `admitido` en ingresos y conflictos, devuelve la reserva a su estado anterior y guarda la resolución. Nunca borra: lo que no se admite queda con `admitido = false`. Un intento rechazado guarda `cantidad_personas` para poder admitirse después; los anteriores a esa columna cuentan como 1 persona.
+* **Datos nuevos:** `ingresos_fisicos.admitido`; `conflictos_sincronizacion.cantidad_personas`, `admitido` (`NULL` = sin decidir) e `ingreso_creado_id`; y `resoluciones_alerta.decision` (enum `decisionalertaenum`, valores `AMBOS`/`UNO`/`NINGUNO`) e `intento_admitido_id`.
+* **Validaciones:** `decision` es obligatoria; `intento_id` es obligatorio con `uno` y se rechaza con las otras dos; un intento que no pertenece al incidente da 422 y no cambia nada. Resolver un incidente que ya no está en alerta da 409.
+* **Reintentos de un ingreso no admitido:** si el celular reenvía un `jti` ya guardado desde el mismo dispositivo sigue siendo un reintento de red, aunque ese ingreso haya quedado `admitido = false`.
+
+
+* **Historial (Issue 30.5):** `listar_incidentes()` devuelve pendientes y resueltos, paginados (`skip`/`limit`) con el total, con filtro por `estado` y por `desde`/`hasta` sobre la fecha de detección (días de Buenos Aires, con `limites_dias_negocio()`). `conflictos_sincronizacion.resolucion_id` (FK a `resoluciones_alerta`, `SET NULL`) vincula cada intento rechazado con la resolución que lo decidió: así cada incidente resuelto muestra exactamente sus intentos, incluido uno que se escaneó antes de resolver pero se sincronizó después, que pasa al incidente siguiente. `resoluciones_alerta.fecha_deteccion` es `NULL` en las resoluciones anteriores: quedan fuera cuando se filtra por fechas.
+* **Pantallas:** `Alertas.tsx` y `TarjetaIncidente.tsx` (resolver, con los escaneos y las tres opciones) e `HistorialIncidentes.tsx` (consulta, ruta `/admin/historial-incidentes` registrada en `pages/admin/routes.tsx`). Los textos y formatos comunes están en `lib/incidentes.ts`.
+* **Migraciones:** `c4d8a2f61b95` (admitido, personas y decisión) y `d5e9b3a72c16` (vínculo con la resolución y fecha de detección). Ver [guia_migraciones.md](./guia_migraciones.md).
 
 
 
