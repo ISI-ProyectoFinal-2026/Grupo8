@@ -20,7 +20,7 @@ from models.user import RoleEnum, User
 from services.ocupacion_service import personas_dentro
 from services.payment_service import payment_service
 from datetime import date, datetime, timedelta, timezone
-from sqlalchemy import inspect
+from sqlalchemy import func, inspect
 from core.tiempo import ZONA_NEGOCIO, hoy_negocio
 
 Base.metadata.create_all(bind=engine)
@@ -1263,3 +1263,91 @@ def test_el_lote_se_procesa_en_el_orden_recibido_y_conserva_cada_hora(tokens, cr
     horas = [_hora_guardada(str(i["jti"])) for i in items]
     assert horas == [base + timedelta(minutes=m) for m in minutos]
     assert horas == sorted(horas)
+
+# ---------- Carrera exacta del jti con 10 lotes a la vez (32.4) ----------
+
+PETICIONES_SIMULTANEAS = 10
+PERSONAS_DEL_INGRESO = 3
+
+
+def _filas_con_jti_repetido() -> List[Tuple[str, int]]:
+    """El control de integridad de la tabla: jti que aparecen más de una vez (debe dar una lista vacía)."""
+    db = SessionLocal()
+    try:
+        filas = db.query(IngresoFisico.jti, func.count()).group_by(IngresoFisico.jti).having(func.count() > 1).all()
+        return [(jti, cantidad) for jti, cantidad in filas]
+    finally:
+        db.close()
+
+
+def _lanzar_a_la_vez(
+    tokens: Dict[str, str], reserva_id: str, jti: str, dispositivos: List[str]
+) -> List[Tuple[int, Dict[str, object]]]:
+    """
+    Manda un lote con el mismo jti por cada dispositivo de la lista, todos en el mismo instante.
+    La Barrier hace que ningún hilo salga hasta que los 10 estén listos, así la carrera es real
+    y no depende de la suerte de quién arranca primero. Devuelve (estado HTTP, cuerpo) de cada uno.
+    """
+    barrera = threading.Barrier(len(dispositivos))
+
+    def enviar(dispositivo: str) -> Tuple[int, Dict[str, object]]:
+        item = _item_qr(reserva_id, jti, dispositivo)
+        item["cantidad_personas"] = PERSONAS_DEL_INGRESO
+        cliente = TestClient(app)  # un cliente por hilo: no se comparte la conexión
+        barrera.wait(timeout=30)
+        respuesta = cliente.post(URL_SYNC, json={"ingresos": [item]}, headers=_headers(tokens["SEGURIDAD"]))
+        return respuesta.status_code, respuesta.json()
+
+    with ThreadPoolExecutor(max_workers=len(dispositivos)) as pool:
+        return list(pool.map(enviar, dispositivos))
+
+
+@pytest.mark.parametrize(
+    "dispositivos_distintos",
+    [PETICIONES_SIMULTANEAS, 5, 1],
+    ids=["10 dispositivos distintos", "5 dispositivos x2 (repetidos)", "1 dispositivo x10 (todos reintentos)"],
+)
+def test_diez_lotes_simultaneos_con_el_mismo_jti_dejan_un_solo_ingreso(
+    tokens, crear_reserva, dispositivos_distintos
+):
+    reserva_id = crear_reserva()
+    jti = str(uuid.uuid4())
+    dispositivos = [f"tablet-{i % dispositivos_distintos}" for i in range(PETICIONES_SIMULTANEAS)]
+    ocupacion_antes = _ocupacion()
+
+    resultados = _lanzar_a_la_vez(tokens, reserva_id, jti, dispositivos)
+
+    # Ninguna de las 10 peticiones falla: ni 500 ni errores dentro del lote
+    assert [estado for estado, _ in resultados] == [200] * PETICIONES_SIMULTANEAS
+    assert all(cuerpo["errores"] == [] for _, cuerpo in resultados)
+    # Las 10 reciben el jti como sincronizado, así que la tablet puede sacarlo de su cola
+    assert all(cuerpo["sincronizados_jti"] == [jti] for _, cuerpo in resultados)
+
+    # Exactamente una fila, sin duplicados en toda la tabla
+    ingresos = _ingresos_de(reserva_id)
+    assert len(ingresos) == 1
+    assert _contar_ingresos(jti) == 1
+    assert _filas_con_jti_repetido() == []
+    ganador = ingresos[0].dispositivo_id
+    assert ganador in dispositivos
+
+    # Una sola petición lo procesó; las del dispositivo ganador son reintentos y las de los otros, clones
+    assert sum(int(cuerpo["procesados"]) for _, cuerpo in resultados) == 1
+    clones_esperados = sum(1 for d in dispositivos if d != ganador)
+    assert sum(int(cuerpo["conflictos"]) for _, cuerpo in resultados) == clones_esperados
+
+    conflictos = _conflictos(reserva_id)
+    assert len(conflictos) == clones_esperados
+    assert all(c.jti_involucrado == jti and c.dispositivo_id != ganador for c in conflictos)
+
+    estado, fecha_alerta = _estado_reserva(reserva_id)
+    if clones_esperados:
+        assert estado == EstadoReservaEnum.ALERTA_CLONACION
+        assert fecha_alerta is not None
+    else:
+        # Sin otro dispositivo no hay clon: solo reintentos de la misma tablet
+        assert estado == EstadoReservaEnum.CONFIRMADA
+        assert fecha_alerta is None
+
+    # La ocupación suma las personas del ingreso una sola vez
+    assert _ocupacion() - ocupacion_antes == PERSONAS_DEL_INGRESO

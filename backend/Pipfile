@@ -29,6 +29,7 @@ ruff = "*"
 mypy = "*"
 httpx = "*"
 pytest-cov = "*"
+locust = "*"
 
 [requires]
 python_version = "3.13"
