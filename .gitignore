@@ -23,3 +23,6 @@ dist-ssr/
 coverage/
 .eslintcache
 backend/qrs_generados/
+
+# Log del backend durante las pruebas de carga (Issue 32.4)
+backend/carga_uvicorn.log
