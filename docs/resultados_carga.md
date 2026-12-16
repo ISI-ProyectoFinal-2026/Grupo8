@@ -2,7 +2,7 @@
 
 Resultados de las corridas de Locust sobre el backend con la configuración por defecto (línea base). Cómo se ejecuta cada escenario está en la [Guía de Pruebas, sección 3.7](./testing_guide.md). Los umbrales salen de la sección 1.3.3.5 y están escritos en `backend/load_tests/common.py` (`SLO_MS`).
 
-**Resumen.** En el uso normal (escenario A) se cumplen todos los umbrales con mucho margen. En ningún escenario se perdió ni se duplicó un ingreso: la ocupación coincidió siempre con la esperada. Con un pico extremo (10 tablets sincronizando 200 ingresos a la vez) el sistema responde en 6,2 s si no hay QR repetidos entre lotes, pero **no cumple** cuando los lotes comparten QR: los lotes se bloquean entre sí (deadlocks), agotan el pool de conexiones y la web devuelve errores 500. La causa está identificada y se mide la mejora en la Issue 32.5 (sección 5).
+**Resumen.** En el uso normal (escenario A) se cumplen todos los umbrales con mucho margen. En ningún escenario se perdió ni se duplicó un ingreso: la ocupación coincidió siempre con la esperada. Con un pico extremo (10 tablets sincronizando 200 ingresos a la vez) el sistema responde en 6,2 s si no hay QR repetidos entre lotes, pero **no cumple** cuando los lotes comparten QR: los lotes se bloquean entre sí (deadlocks), agotan el pool de conexiones y la web devuelve errores 500. La causa era el orden en que se guardaban los ítems de cada lote; la Issue 32.5 lo corrige y la sección 5 muestra la medición antes y después.
 
 ## 1. Entorno de la medición
 
@@ -116,23 +116,46 @@ Comando: `locust -f load_tests/escenario_b2.py --headless --host http://127.0.0.
 | Timeouts del pool | 0 | 28 |
 | Servidor siguió procesando | 0,1 s | 68 s |
 
-## 5. Cambios de configuración y nuevas mediciones (Issue 32.5)
+## 5. Cambios y nuevas mediciones (Issue 32.5)
 
-La línea base (secciones 2 a 4) se mide con el pool por defecto y sin tope de lote. Se anota qué se cambió, se repite el escenario y se compara. Un cambio por vez.
+La línea base (secciones 2 a 4) se midió con el pool por defecto y sin tope de lote. Se aplica un cambio por vez, se repite el escenario y se compara. Los cambios previstos eran tres y se pasa al siguiente solo si el anterior no alcanza:
 
-| # | Cambio | Escenario | p99 antes → después | 5xx antes → después | Timeouts del pool antes → después | Deadlocks antes → después | ¿Cumple ahora? |
-|---|---|---|---|---|---|---|---|
-| 1 | Procesar los ítems de cada lote en orden por jti (y las reservas por id) | B2 | | | 28 → | 292 → | |
-| 1 | (el mismo cambio) | B | 74.000 ms → | 20,8 % → | 460 → | 932 → | |
-| 2 | | | | | | | |
+1. Procesar los ítems de cada lote ordenados por reserva y por jti (la respuesta sigue saliendo en el orden original).
+2. Bloquear por adelantado las reservas del lote, ordenadas por id.
+3. Mover `pool_size`, `max_overflow` y `pool_pre_ping` al `.env`.
+
+**Cambio 1 aplicado.** Era la causa de los deadlocks: cada ítem toma un bloqueo (la entrada del jti en el índice único y la fila de la reserva) que se suelta recién en el commit del lote. Dos lotes con los mismos QR en distinto orden quedaban esperándose en ciclo y Postgres abortaba uno. Con el mismo orden en todos los lotes, el que llega segundo espera al primero y nunca se forma el ciclo. El test `test_lotes_con_los_mismos_qr_en_orden_opuesto_no_se_bloquean_entre_si` falla sin el cambio (3 corridas de 3) y pasa con el cambio (6 de 6).
+
+Con el cambio 1 ya no hay deadlocks ni timeouts del pool, así que **los cambios 2 y 3 no se aplicaron**: no hay nada que corregir con ellos.
+
+### 5.1. Antes y después, en el mismo entorno (2 vCPU virtuales, PostgreSQL 16, 1 proceso de uvicorn, pool por defecto)
+
+| Escenario | Indicador | Antes | Después |
+|---|---|---|---|
+| B | Deadlocks | 1034 | 0 |
+| B | Timeouts del pool de conexiones | 374 | 0 |
+| B | Errores 5xx | 165 (13,0 %) | 0 |
+| B | Cotizar p95 / p99 | 56.000 / 61.000 ms | 260 / 280 ms |
+| B | Reservar p95 / p99 | 47.000 / 53.000 ms | 27 / 49 ms |
+| B | Lote de 200 p95 / p99 | 15.000 / 15.000 ms (118 de 120 envíos sin respuesta) | 5.500 / 5.688 ms |
+| B | Colas vacías | 0 de 30 | 30 de 30 (sin reintentos) |
+| B | Integridad (duplicados, filas, ocupación, falsos clones) | correcta | correcta |
+| B2 | Deadlocks | 334 | 0 |
+| B2 | Timeouts del pool de conexiones | 22 | 0 |
+| B2 | Colas vacías | 0 de 10 | 10 de 10 (2 reintentos como máximo) |
+| B2 | Integridad | correcta | correcta |
+
+* **Qué se cumple ahora:** 0 deadlocks, 0 timeouts del pool, 0 errores 5xx, todas las colas vacías, integridad intacta, y el p99 del lote de 200 (5.688 ms) queda dentro del umbral de 8.000 ms.
+* **Qué no se cumple:** el p95 del lote de 200 (5.500 ms) supera la meta de 5.000 ms, por eso el script marca el escenario B como no aprobado. Es el mismo orden de magnitud que los 5,9 s de 10 lotes sin ningún QR compartido (sección 7), así que ya no depende de los QR repetidos sino del proceso único de uvicorn, que atiende los 10 lotes de a uno (hipótesis, sin comprobar). Mejorarlo exige otra decisión (por ejemplo, varios procesos) y queda fuera de esta issue.
+* **Cómo leer la tabla:** el "antes" de la máquina de la sección 1 (932 deadlocks y 460 timeouts en B; 292 y 28 en B2) es del mismo orden que el "antes" de esta tabla. Repetir B y B2 en esa máquina con el cambio 1 es lo que falta para citar números propios del equipo.
 
 ## 6. Conclusiones para la sección 1.3.3.5
 
 * **Integridad (jti duplicados, ingresos perdidos, ocupación):** se cumple en los cuatro escenarios, incluso con cortes de red a mitad de petición y con cuatro reenvíos de cada lote. No hubo ningún jti duplicado, ninguna fila perdida y la ocupación coincidió siempre con la esperada. Ningún reintento de la misma tablet se marcó como clon.
 * **Rendimiento con uso normal:** el escenario A cumple todos los umbrales con un margen de entre 6 y 24 veces.
 * **Rendimiento en el pico extremo sin QR repetidos:** 10 lotes de 200 a la vez responden en 6,2 s, dentro del p99 de 8 s. El p95 de 5 s no se alcanza, aunque con 10 envíos no se pueden distinguir p95 y p99.
-* **Rendimiento en el pico extremo con QR repetidos entre lotes:** no cumple. Los lotes que comparten jti se bloquean entre sí (292 deadlocks en B2 y 932 en B), cada lote bloqueado retiene una de las 15 conexiones del pool y la web recibe errores 500 (20,8 % en B). Las tablets no reciben respuesta dentro de los 15 s, aunque el servidor termina de guardar los ingresos 68 a 87 s después.
-* **Hallazgos y decisiones:** los deadlocks aparecen sobre todo al insertar en el índice único `uq_ingresos_fisicos_jti` (`while inserting index tuple`) y, en menor medida, al bloquear la reserva (`while locking tuple`). Se plantea procesar los ítems de cada lote en un orden fijo (Issue 32.5), medir, y recién después evaluar el pool y un tope por lote.
+* **Rendimiento en el pico extremo con QR repetidos entre lotes:** no cumplía antes de la Issue 32.5; después cumple todo salvo el p95 del lote de 200 (sección 5.1). En la línea base de la máquina de la sección 1, los lotes que comparten jti se bloqueaban entre sí (292 deadlocks en B2 y 932 en B), cada lote bloqueado retenía una de las 15 conexiones del pool y la web recibía errores 500 (20,8 % en B). Las tablets no recibían respuesta dentro de los 15 s, aunque el servidor terminaba de guardar los ingresos 68 a 87 s después.
+* **Hallazgos y decisiones:** los deadlocks aparecen sobre todo al insertar en el índice único `uq_ingresos_fisicos_jti` (`while inserting index tuple`) y, en menor medida, al bloquear la reserva (`while locking tuple`). Se procesan los ítems de cada lote en un orden fijo (Issue 32.5): desaparecen los deadlocks, los timeouts del pool y los errores 500 (sección 5). El pool y el tope por lote no hicieron falta.
 
 ### Si un escenario no pasa: qué mirar
 

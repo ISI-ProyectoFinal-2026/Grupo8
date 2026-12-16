@@ -303,6 +303,74 @@ def test_sincronizaciones_concurrentes_aceptan_un_solo_ingreso(tokens, crear_res
     assert _estado_reserva(reserva_id)[0] == EstadoReservaEnum.ALERTA_CLONACION
 
 
+@pytest.mark.parametrize("cantidad_lotes", [2, 4])
+def test_lotes_con_los_mismos_qr_en_orden_opuesto_no_se_bloquean_entre_si(tokens, crear_reserva, cantidad_lotes):
+    """
+    Varias tablets sincronizan a la vez los mismos QR, cada una en un orden distinto (las pares de
+    la primera a la última, las impares de la última a la primera). Antes se procesaba cada lote en
+    el orden en que llegaba y los lotes se esperaban unos a otros: Postgres abortaba uno por deadlock.
+    Todos tienen que responder 200 sin errores y cada QR tiene que quedar con un solo ingreso.
+    """
+    cantidad_qr = 30
+    reservas = [crear_reserva() for _ in range(cantidad_qr)]
+    jtis = [str(uuid.uuid4()) for _ in range(cantidad_qr)]
+    ocupacion_inicial = _ocupacion()
+
+    def armar_lote(numero: int) -> List[Dict[str, object]]:
+        lote = [_item_qr(reserva, jti, f"tablet-{numero}") for reserva, jti in zip(reservas, jtis)]
+        return lote if numero % 2 == 0 else lote[::-1]
+
+    lotes = [armar_lote(numero) for numero in range(cantidad_lotes)]
+    barrera = threading.Barrier(cantidad_lotes)
+
+    def sincronizar(lote: List[Dict[str, object]]) -> Dict[str, object]:
+        barrera.wait()  # todos los lotes salen a la vez
+        respuesta = TestClient(app).post(
+            URL_SYNC, json={"ingresos": lote}, headers=_headers(tokens["SEGURIDAD"])
+        )
+        assert respuesta.status_code == 200, respuesta.text
+        return respuesta.json()
+
+    with ThreadPoolExecutor(max_workers=cantidad_lotes) as pool:
+        respuestas = list(pool.map(sincronizar, lotes))
+
+    for lote, respuesta in zip(lotes, respuestas):
+        assert respuesta["errores"] == []
+        # La PWA saca de su cola cada QR confirmado: la respuesta conserva el orden del lote enviado
+        assert respuesta["sincronizados_jti"] == [item["jti"] for item in lote]
+
+    assert sum(int(r["procesados"]) for r in respuestas) == cantidad_qr
+    assert sum(int(r["conflictos"]) for r in respuestas) == cantidad_qr * (cantidad_lotes - 1)
+    for reserva, jti in zip(reservas, jtis):
+        assert _contar_ingresos(jti) == 1
+        assert len(_conflictos(reserva)) == cantidad_lotes - 1
+        assert _estado_reserva(reserva)[0] == EstadoReservaEnum.ALERTA_CLONACION
+    # Los clones no suman: solo cuentan los ingresos que ganaron
+    assert _ocupacion() - ocupacion_inicial == cantidad_qr
+
+
+def test_la_respuesta_conserva_el_orden_original_aunque_los_items_se_procesen_ordenados(tokens, crear_reserva):
+    """Los índices de `errores` y el orden de `sincronizados_jti` son los del lote que mandó la PWA."""
+    reservas = sorted(crear_reserva() for _ in range(3))
+    # Se mandan de mayor a menor: el servidor los procesa al revés de como llegaron
+    primero = _item_qr(reservas[2])
+    segundo = _item_qr(reservas[1])
+    tercero = _item_qr(reservas[0])
+    sin_reserva = _item_qr(str(uuid.uuid4()))  # la reserva no existe
+    invalido = {"tipo_ingreso": "QR", "jti": str(uuid.uuid4())}  # faltan campos
+    repetido = dict(primero)  # el mismo QR y la misma tablet dos veces en el mismo lote
+
+    data = _sincronizar(tokens, [invalido, primero, sin_reserva, segundo, repetido, tercero])
+
+    assert data["sincronizados_jti"] == [primero["jti"], segundo["jti"], primero["jti"], tercero["jti"]]
+    assert [error["indice"] for error in data["errores"]] == [0, 2]
+    assert data["errores"][0]["jti"] == invalido["jti"]
+    assert data["errores"][1]["jti"] == sin_reserva["jti"]
+    assert data["procesados"] == 3
+    assert data["conflictos"] == 0
+    assert _contar_ingresos(str(primero["jti"])) == 1
+
+
 # ---------- Listado de alertas (permisos y contenido) ----------
 
 def test_listado_sin_token_devuelve_401():
