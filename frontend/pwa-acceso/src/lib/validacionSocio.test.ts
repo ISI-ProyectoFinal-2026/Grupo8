@@ -4,7 +4,6 @@ import { mensajeMotivoSocio, validarSocio, type ValidacionSocio } from './valida
 const SOCIO_VIGENTE: ValidacionSocio = {
   valido: true,
   motivo: null,
-  nombre: 'Ana Pérez',
   condicion: 'socio',
 };
 
@@ -27,7 +26,6 @@ describe('validarSocio', () => {
     const rechazo: ValidacionSocio = {
       valido: false,
       motivo: 'CUOTA_VENCIDA',
-      nombre: null,
       condicion: null,
     };
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => rechazo }));

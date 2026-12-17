@@ -19,7 +19,7 @@ export interface ResultadoArrepentimiento extends ResultadoCancelacion {
 }
 
 export class ErrorArrepentimiento extends Error {
-  /** 0 sin conexión; 401 enlace vencido o no válido; 422 no se puede cancelar. */
+  /** 0 sin conexión; 401 enlace vencido o no válido; 422 no se puede cancelar; 429 demasiados pedidos. */
   status: number;
 
   constructor(message: string, status: number) {
@@ -31,8 +31,8 @@ export class ErrorArrepentimiento extends Error {
 async function revisarRespuesta(respuesta: Response, porDefecto: string): Promise<void> {
   if (respuesta.ok) return;
   let mensaje = porDefecto;
-  // En 401 y 422 el backend explica el motivo ("El enlace venció…", "Lo sentimos…")
-  if (respuesta.status === 401 || respuesta.status === 422) {
+  // En 401, 422 y 429 el backend explica el motivo ("El enlace venció…", "Lo sentimos…", "Probá de nuevo en…")
+  if (respuesta.status === 401 || respuesta.status === 422 || respuesta.status === 429) {
     try {
       const cuerpo = await respuesta.json();
       if (typeof cuerpo?.detail === 'string') mensaje = cuerpo.detail;

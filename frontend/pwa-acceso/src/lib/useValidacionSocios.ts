@@ -3,7 +3,7 @@ import { validarSocio, type MotivoSocio } from '@/lib/validacionSocio';
 
 export type Verificacion =
   | { estado: 'verificando' }
-  | { estado: 'ok'; nombre: string }
+  | { estado: 'ok' }
   | { estado: 'rechazado'; motivo: MotivoSocio | null }
   | { estado: 'error' };
 
@@ -25,7 +25,7 @@ export function useValidacionSocios() {
       .then(
         (respuesta): Verificacion =>
           respuesta.valido
-            ? { estado: 'ok', nombre: respuesta.nombre ?? '' }
+            ? { estado: 'ok' }
             : { estado: 'rechazado', motivo: respuesta.motivo }
       )
       .catch((): Verificacion => ({ estado: 'error' }))

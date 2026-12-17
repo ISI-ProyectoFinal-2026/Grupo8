@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AUTH_EXPIRED_EVENT } from '@/context/AuthContext';
-import { ErrorPerfil, obtenerUsuarioActual } from './auth';
+import { ErrorLogin, ErrorPerfil, obtenerUsuarioActual, solicitarLogin } from './auth';
 
 const USUARIO = {
   id: 'u-1',
@@ -51,5 +51,46 @@ describe('obtenerUsuarioActual (GET /auth/me)', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(respuesta(500, {})));
 
     await expect(obtenerUsuarioActual('token')).rejects.toMatchObject({ status: 500 });
+  });
+});
+
+describe('solicitarLogin (POST /auth/login)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('devuelve el token cuando las credenciales son correctas', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(respuesta(200, { access_token: 'tok-1' })));
+
+    expect(await solicitarLogin('ana@correo.com', 'clave-segura')).toBe('tok-1');
+  });
+
+  it('con 401 avisa que los datos son incorrectos', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(respuesta(401, { detail: 'Credenciales inválidas' })));
+
+    await expect(solicitarLogin('ana@correo.com', 'mala')).rejects.toThrow('DNI, correo o contraseña incorrectos.');
+  });
+
+  it('con 429 muestra cuánto esperar, tal como lo explica el backend', async () => {
+    const detail = 'Hiciste demasiados intentos en poco tiempo. Probá de nuevo en 15 minutos.';
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(respuesta(429, { detail })));
+
+    const error = await solicitarLogin('ana@correo.com', 'clave').catch((e) => e);
+
+    expect(error).toBeInstanceOf(ErrorLogin);
+    expect((error as ErrorLogin).message).toBe(detail);
+  });
+
+  it('con 429 sin cuerpo legible usa un mensaje genérico', async () => {
+    const sinCuerpo = {
+      ok: false,
+      status: 429,
+      json: async () => {
+        throw new Error('sin JSON');
+      },
+    } as unknown as Response;
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sinCuerpo));
+
+    await expect(solicitarLogin('ana@correo.com', 'clave')).rejects.toThrow(/demasiados intentos/i);
   });
 });

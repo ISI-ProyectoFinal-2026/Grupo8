@@ -15,7 +15,24 @@ class Settings(BaseSettings):
     # Duración de la sesión: socios y admin en minutos; el guardia en horas (trabaja offline)
     AUTH_TOKEN_EXPIRE_MINUTES: int = 60
     GUARD_TOKEN_EXPIRE_HOURS: int = 168
-    
+
+    # --- Límite de intentos (Issue 35.1) ---
+    # Se aplica al login, a GET /socios/validar/{dni} y a POST /arrepentimiento/solicitud. Al superarlo la API
+    # responde 429. Solo para las pruebas E2E se puede poner en false; en producción se ignora (siempre activo)
+    LIMITES_INTENTOS_ACTIVOS: bool = True
+    # Login: intentos fallidos por IP y por DNI o email dentro de la ventana (segundos). Uno correcto borra los del DNI o email
+    LOGIN_MAX_FALLOS_POR_IP: int = 20
+    LOGIN_MAX_FALLOS_POR_IDENTIFICADOR: int = 5
+    LOGIN_VENTANA_SEGUNDOS: int = 900
+    # Validación pública de DNI de socios: consultas por IP dentro de la ventana
+    VALIDAR_SOCIO_MAX_POR_IP: int = 60
+    VALIDAR_SOCIO_VENTANA_SEGUNDOS: int = 600
+    # Solicitud de enlaces de arrepentimiento: por IP y por email (cada pedido manda un correo)
+    ARREPENTIMIENTO_MAX_POR_IP: int = 5
+    ARREPENTIMIENTO_VENTANA_IP_SEGUNDOS: int = 600
+    ARREPENTIMIENTO_MAX_POR_EMAIL: int = 3
+    ARREPENTIMIENTO_VENTANA_EMAIL_SEGUNDOS: int = 3600
+
     # --- Criptografía QRs Offline ---
     JWT_PRIVATE_KEY: str
     VITE_PUBLIC_KEY: str
@@ -71,7 +88,8 @@ class Settings(BaseSettings):
     # en producción tiene que ser una dirección de un dominio verificado en Resend
     CONTACTO_EMAIL_REMITENTE: str = "Qamp Contacto <onboarding@resend.dev>"
     # True detrás de un proxy (Render): la IP del visitante se toma del último valor de X-Forwarded-For.
-    # En local, False: se usa la IP de la conexión
+    # En local, False: se usa la IP de la conexión. También la usan los límites de intentos (35.1):
+    # sin esto, detrás de un proxy todos los visitantes compartirían el mismo límite
     CONTACTO_IP_DESDE_PROXY: bool = False
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")

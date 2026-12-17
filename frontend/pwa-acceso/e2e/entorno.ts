@@ -92,6 +92,8 @@ export function entornoBackend(): Record<string, string> {
     // El backend igual lee su .env, pero con estas variables por encima
     PIPENV_DONT_LOAD_ENV: '1',
     ENVIRONMENT: 'development',
+    // Las pruebas inician sesión muchas veces desde la misma IP: sin esto el límite de intentos (35.1) las frenaría
+    LIMITES_INTENTOS_ACTIVOS: 'false',
     DATABASE_URL: base.url,
     // Alembic usa DATABASE_URL; POSTGRES_DB queda por si se arma la conexión con POSTGRES_*
     POSTGRES_DB: base.nombre,

@@ -62,27 +62,29 @@ def _validar(dni: str) -> dict:
 # --- GET /socios/validar/{dni}: los cuatro casos ---
 
 def test_dni_inexistente_no_es_valido(crear_usuario):
-    assert _validar("99999999") == {"valido": False, "motivo": "NO_EXISTE", "nombre": None, "condicion": None}
+    assert _validar("99999999") == {"valido": False, "motivo": "NO_EXISTE", "condicion": None}
 
 
 def test_un_no_socio_no_es_valido(crear_usuario):
     usuario = crear_usuario(is_socio=False, vence=hoy_argentina() + timedelta(days=30))
 
-    assert _validar(usuario.dni) == {"valido": False, "motivo": "NO_ES_SOCIO", "nombre": None, "condicion": None}
+    assert _validar(usuario.dni) == {"valido": False, "motivo": "NO_ES_SOCIO", "condicion": None}
 
 
 def test_un_socio_con_la_cuota_vencida_no_es_valido(crear_usuario):
     usuario = crear_usuario(vence=hoy_argentina() - timedelta(days=1))
 
-    assert _validar(usuario.dni) == {"valido": False, "motivo": "CUOTA_VENCIDA", "nombre": None, "condicion": None}
+    assert _validar(usuario.dni) == {"valido": False, "motivo": "CUOTA_VENCIDA", "condicion": None}
 
 
-def test_un_socio_vigente_devuelve_nombre_y_condicion(crear_usuario):
+def test_un_socio_vigente_devuelve_solo_la_condicion_y_nunca_el_nombre(crear_usuario):
     usuario = crear_usuario(vence=hoy_argentina() + timedelta(days=30), nombre="Emiliana Bianchi")
 
-    assert _validar(usuario.dni) == {
-        "valido": True, "motivo": None, "nombre": "Emiliana Bianchi", "condicion": "socio",
-    }
+    respuesta = _validar(usuario.dni)
+
+    # El endpoint es público: con solo el DNI no se tiene que poder averiguar quién es el socio (35.1)
+    assert respuesta == {"valido": True, "motivo": None, "condicion": "socio"}
+    assert "Emiliana" not in str(respuesta)
 
 
 # --- Regla de vigencia ---
