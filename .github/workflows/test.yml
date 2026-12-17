@@ -55,6 +55,14 @@ jobs:
           pip install pipenv
           pipenv install --dev
 
+      # Auditoría de dependencias del backend (Sub-issue 35.3).
+      # pip-audit no lee Pipfile.lock directamente: se exporta a requirements y se audita ese archivo.
+      - name: Auditoría de dependencias (pip-audit)
+        run: |
+          pip install pip-audit
+          pipenv requirements --dev > ../requirements-audit.txt
+          pip-audit -r ../requirements-audit.txt --no-deps --disable-pip
+
       - name: Generar claves y configurar variables de entorno
         run: |
           pipenv run python security/generate_keys.py
@@ -102,6 +110,10 @@ jobs:
 
       - name: Instalar dependencias (npm ci)
         run: npm ci
+
+      # Auditoría de dependencias de producción (Sub-issue 35.3): falla con vulnerabilidades altas o críticas
+      - name: Auditoría de dependencias (npm audit)
+        run: npm audit --omit=dev --audit-level=high
 
       # Reglas de accesibilidad de eslint-plugin-jsx-a11y (Sub-issue 27.1).
       # Solo estas: el lint completo todavía tiene errores de formato fuera de esta issue
