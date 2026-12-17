@@ -83,6 +83,13 @@ describe('Llamadas del botón de arrepentimiento (25.3)', () => {
     });
   });
 
+  it('con 429 devuelve cuánto esperar, según el backend', async () => {
+    const detail = 'Hiciste demasiados intentos en poco tiempo. Probá de nuevo en 10 minutos.';
+    vi.stubGlobal('fetch', vi.fn(async () => respuesta(429, { detail })));
+
+    await expect(solicitarEnlaces('ana@correo.com')).rejects.toMatchObject({ status: 429, message: detail });
+  });
+
   it('con un error del servidor usa un mensaje genérico', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => respuesta(500, { detail: 'Traceback…' })));
 

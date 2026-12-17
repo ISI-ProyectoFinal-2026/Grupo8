@@ -77,14 +77,12 @@ const DNI_SOCIO = '41234567';
 const SOCIO_VIGENTE: ValidacionSocio = {
   valido: true,
   motivo: null,
-  nombre: 'Ana Pérez',
   condicion: 'socio',
 };
 
 const rechazo = (motivo: 'NO_EXISTE' | 'NO_ES_SOCIO' | 'CUOTA_VENCIDA'): ValidacionSocio => ({
   valido: false,
   motivo,
-  nombre: null,
   condicion: null,
 });
 
@@ -406,13 +404,13 @@ describe('Reservas: verificación del DNI de socios', () => {
     vi.unstubAllGlobals();
   });
 
-  it('verifica el DNI completo y muestra el nombre del socio', async () => {
+  it('verifica el DNI completo y muestra que es socio, sin nombre', async () => {
     const fetchFalso = simularBackend({ socios: { [DNI_SOCIO]: SOCIO_VIGENTE } });
     const { container } = mostrarReservas();
 
     cargarSocio(container, 0, DNI_SOCIO);
 
-    await waitFor(() => expect(screen.getByText(/socio verificado: ana pérez/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Socio verificado.')).toBeTruthy());
     expect(llamadasA(fetchFalso, `/socios/validar/${DNI_SOCIO}`)).toHaveLength(1);
   });
 

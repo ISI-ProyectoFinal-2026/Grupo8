@@ -1,5 +1,5 @@
 """Botón de arrepentimiento: cancelación sin cuenta con un enlace por correo (Issue 25.2)."""
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from core.database import get_db
@@ -28,6 +28,14 @@ from services.cancelacion_service import (
     evaluar_cancelacion,
     resultado_out,
 )
+from services.limite_intentos import (
+    demasiados_intentos,
+    intentar_varios,
+    ip_del_cliente,
+    limite_arrepentimiento_email,
+    limite_arrepentimiento_ip,
+    normalizar_clave,
+)
 
 router = APIRouter(prefix="/arrepentimiento", tags=["Arrepentimiento"])
 
@@ -44,10 +52,21 @@ def _reserva_del_enlace(db: Session, token: str) -> Reserva:
 @router.post("/solicitud", response_model=MensajeArrepentimiento, status_code=status.HTTP_202_ACCEPTED)
 def solicitar(
     datos: SolicitudArrepentimiento,
+    request: Request,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
-    """Envía al email un enlace por cada reserva pagada y próxima. Responde lo mismo haya o no reservas."""
+    """
+    Envía al email un enlace por cada reserva pagada y próxima. Responde lo mismo haya o no reservas.
+    Está limitado por IP y por email (35.1): cada pedido manda un correo, y sin límite se podría llenar de
+    correos la casilla de cualquiera. El pedido cuenta haya o no reservas, así el 429 tampoco revela nada.
+    """
+    espera = intentar_varios([
+        (limite_arrepentimiento_ip, ip_del_cliente(request)),
+        (limite_arrepentimiento_email, normalizar_clave(datos.email)),
+    ])
+    if espera:
+        raise demasiados_intentos(espera)
     solicitar_enlaces(db, datos.email, background_tasks)
     return MensajeArrepentimiento(mensaje=MENSAJE_SOLICITUD)
 

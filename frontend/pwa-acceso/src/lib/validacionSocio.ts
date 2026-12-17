@@ -3,11 +3,11 @@ const API_URL = import.meta.env.VITE_API_URL ?? 'http://127.0.0.1:8000';
 
 export type MotivoSocio = 'NO_EXISTE' | 'NO_ES_SOCIO' | 'CUOTA_VENCIDA';
 
-// Lo que responde GET /socios/validar/{dni}. Nombre y condición solo vienen si el socio es válido.
+// Lo que responde GET /socios/validar/{dni}. La condición solo viene si el socio es válido.
+// El backend no informa el nombre: el endpoint es público y con el DNI solo no se debe poder saber quién es.
 export interface ValidacionSocio {
   valido: boolean;
   motivo: MotivoSocio | null;
-  nombre: string | null;
   condicion: 'socio' | null;
 }
 

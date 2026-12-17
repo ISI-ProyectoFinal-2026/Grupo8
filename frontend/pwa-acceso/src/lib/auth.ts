@@ -23,6 +23,19 @@ export const MENSAJE_ACCESO_DENEGADO =
 /** Error con un mensaje listo para mostrarle a la persona que intenta ingresar. */
 export class ErrorLogin extends Error {}
 
+const MENSAJE_DEMASIADOS_INTENTOS = 'Hiciste demasiados intentos. Esperá unos minutos e intentá de nuevo.';
+
+/** El backend explica cuánto esperar ("…Probá de nuevo en 15 minutos."). Si no se puede leer, va el mensaje genérico. */
+async function mensajeDelBackend(response: Response, porDefecto: string): Promise<string> {
+  try {
+    const cuerpo = (await response.json()) as { detail?: unknown };
+    if (typeof cuerpo.detail === 'string' && cuerpo.detail) return cuerpo.detail;
+  } catch {
+    // La respuesta no era JSON: queda el mensaje genérico
+  }
+  return porDefecto;
+}
+
 /** Llama a POST /auth/login y devuelve el token de acceso. */
 export async function solicitarLogin(identificador: string, password: string): Promise<string> {
   let response: Response;
@@ -37,6 +50,9 @@ export async function solicitarLogin(identificador: string, password: string): P
   }
 
   if (response.status === 401) throw new ErrorLogin('DNI, correo o contraseña incorrectos.');
+  if (response.status === 429) {
+    throw new ErrorLogin(await mensajeDelBackend(response, MENSAJE_DEMASIADOS_INTENTOS));
+  }
   if (response.status === 422) throw new ErrorLogin('Revisá los datos ingresados.');
   if (!response.ok) {
     throw new ErrorLogin('Ocurrió un error en el servidor. Intentá de nuevo en unos minutos.');

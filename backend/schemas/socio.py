@@ -15,11 +15,13 @@ EstadoMembresia = Literal["vigente", "vencida", "baja"]
 
 
 class SocioValidacion(BaseModel):
-    """Resultado de validar un DNI. Nombre y condición solo se informan si la membresía está vigente."""
+    """
+    Resultado de validar un DNI. La condición solo se informa si la membresía está vigente.
+    No lleva el nombre: el endpoint es público y con solo el DNI no se debe poder averiguar quién es el socio.
+    """
 
     valido: bool
     motivo: Optional[MotivoSocio] = None
-    nombre: Optional[str] = None
     condicion: Optional[CondicionPersonaEnum] = None
 
 

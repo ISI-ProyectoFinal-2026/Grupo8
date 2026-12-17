@@ -88,7 +88,7 @@ const EstadoDni = ({
     case "ok":
       return (
         <p role="status" className="mt-2 text-sm text-bosque-700">
-          Socio verificado{verificacion.nombre ? `: ${verificacion.nombre}` : ""}.
+          Socio verificado.
         </p>
       );
     case "rechazado":

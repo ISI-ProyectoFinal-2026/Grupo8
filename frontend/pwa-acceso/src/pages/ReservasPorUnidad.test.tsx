@@ -49,9 +49,9 @@ const COTIZACION_CON_DESCUENTO: Cotizacion = {
 
 const DNI_SOCIO = '30111222';
 
-type ValidacionDni = { valido: boolean; motivo: string | null; nombre: string | null; condicion: string | null };
-const SOCIO_VIGENTE: ValidacionDni = { valido: true, motivo: null, nombre: 'Marta Socia', condicion: 'socio' };
-const CUOTA_VENCIDA: ValidacionDni = { valido: false, motivo: 'CUOTA_VENCIDA', nombre: null, condicion: null };
+type ValidacionDni = { valido: boolean; motivo: string | null; condicion: string | null };
+const SOCIO_VIGENTE: ValidacionDni = { valido: true, motivo: null, condicion: 'socio' };
+const CUOTA_VENCIDA: ValidacionDni = { valido: false, motivo: 'CUOTA_VENCIDA', condicion: null };
 
 const USUARIO: UsuarioSesion = {
   id: 'u-1',
@@ -288,7 +288,7 @@ describe('Reservas por unidad (Issue 19.4)', () => {
 
     fireEvent.change(campoDni(), { target: { value: DNI_SOCIO } });
 
-    expect(await screen.findByText('Socio verificado: Marta Socia.')).toBeTruthy();
+    expect(await screen.findByText('Socio verificado.')).toBeTruthy();
     expect(await screen.findByText('Descuento de socio (20%)')).toBeTruthy();
     expect(screen.getByText('-$19.020')).toBeTruthy();
     expect(screen.getAllByText('$76.080').length).toBeGreaterThan(0);
@@ -320,7 +320,7 @@ describe('Reservas por unidad (Issue 19.4)', () => {
     completarEmail(container);
     fireEvent.change(campoTitular(), { target: { value: 'Marta Socia' } });
     fireEvent.change(campoDni(), { target: { value: DNI_SOCIO } });
-    await screen.findByText('Socio verificado: Marta Socia.');
+    await screen.findByText('Socio verificado.');
 
     fireEvent.click(botonPagar());
 

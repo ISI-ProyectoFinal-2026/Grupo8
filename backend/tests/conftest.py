@@ -17,6 +17,7 @@ from models.conflictos import ConflictosSincronizacion
 from models.pago import Pago
 from services import socio_service
 from services.camping_service import configuracion_inicial, obtener_o_crear_camping
+from services.limite_intentos import reiniciar_todos
 from services.pricing_service import PricingService
 from services.qr_service import QRService, qr_service
 
@@ -75,6 +76,18 @@ def configurar_camping():
 
 # Descuento de socio que usan los tests de precios (en porcentaje)
 DESCUENTO_SOCIO_PRUEBA = 20
+
+
+@pytest.fixture(autouse=True)
+def limites_de_intentos_limpios():
+    """
+    Autouse: los límites de intentos (login, validación de DNI, arrepentimiento) viven en la memoria
+    del proceso y todos los tests llegan desde la misma IP. Sin esto, los intentos fallidos de un test
+    bloquearían a los siguientes. Los tests de los límites usan sus propios contadores.
+    """
+    reiniciar_todos()
+    yield
+    reiniciar_todos()
 
 
 @pytest.fixture(autouse=True)

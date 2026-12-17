@@ -34,7 +34,7 @@ def validar_socio(db: Session, dni: str, hoy: Optional[date] = None) -> SocioVal
         return SocioValidacion(valido=False, motivo="NO_ES_SOCIO")
     if not membresia_vigente(usuario, hoy or hoy_argentina()):
         return SocioValidacion(valido=False, motivo="CUOTA_VENCIDA")
-    return SocioValidacion(valido=True, nombre=usuario.nombre, condicion=CondicionPersonaEnum.socio)
+    return SocioValidacion(valido=True, condicion=CondicionPersonaEnum.socio)
 
 
 class PersonaConCondicion(Protocol):

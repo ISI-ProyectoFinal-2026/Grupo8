@@ -201,7 +201,7 @@ def test_el_socio_creado_puede_iniciar_sesion_y_figura_como_vigente(admin):
     assert login.json()["usuario"]["membresia_vigente"] is True
     validacion = client.get(f"/socios/validar/{payload['dni']}").json()
     assert validacion["valido"] is True
-    assert validacion["nombre"] == "Ana Pérez"
+    assert "nombre" not in validacion
 
 
 # --- Duplicados ---

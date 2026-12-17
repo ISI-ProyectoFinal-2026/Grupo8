@@ -13,21 +13,11 @@ from services.contacto_service import (
     mensaje_de_espera,
 )
 from services.email_service import email_service
+from services.limite_intentos import ip_del_cliente
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/contacto", tags=["Contacto"])
-
-
-def _ip_del_visitante(request: Request) -> str:
-    """Con proxy (Render) la conexión llega desde el proxy: la IP real es el último valor de X-Forwarded-For,
-    el que agregó el proxy. Los anteriores los puede escribir el propio visitante."""
-    if settings.CONTACTO_IP_DESDE_PROXY:
-        reenviadas = request.headers.get("x-forwarded-for", "")
-        ultima = reenviadas.split(",")[-1].strip()
-        if ultima:
-            return ultima
-    return request.client.host if request.client else "desconocida"
 
 
 @router.post("", response_model=ContactoRespuesta, status_code=status.HTTP_202_ACCEPTED)
@@ -39,7 +29,7 @@ def enviar_contacto(datos: ContactoSolicitud, request: Request):
         logger.error("Contacto: falta configurar CONTACTO_EMAIL_DESTINO, no se envió el mensaje.")
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=ERROR_NO_CONFIGURADO)
 
-    espera = limite_de_envios.intentar(_ip_del_visitante(request))
+    espera = limite_de_envios.intentar(ip_del_cliente(request))
     if espera:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,

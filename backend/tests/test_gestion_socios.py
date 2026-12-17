@@ -435,7 +435,6 @@ def test_un_socio_dado_de_baja_deja_de_validar(admin, crear_socio):
     assert client.get(f"/socios/validar/{socio.dni}").json() == {
         "valido": False,
         "motivo": "NO_ES_SOCIO",
-        "nombre": None,
         "condicion": None,
     }
 
