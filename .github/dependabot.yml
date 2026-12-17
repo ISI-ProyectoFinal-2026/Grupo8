@@ -1,0 +1,40 @@
+# Dependabot revisa cada semana las dependencias y abre Pull Requests contra main
+# cuando hay versiones nuevas o avisos de seguridad (Sub-issue 35.3).
+version: 2
+
+updates:
+  # Backend (Pipfile y Pipfile.lock)
+  - package-ecosystem: "pip"
+    directory: "/backend"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+
+  # Dependencia de Python de la raíz del repositorio (Pipfile y Pipfile.lock)
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(deps)"
+
+  # Frontend (PWA de acceso y panel)
+  - package-ecosystem: "npm"
+    directory: "/frontend/pwa-acceso"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+
+  # Acciones usadas en los workflows de GitHub
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(ci)"
