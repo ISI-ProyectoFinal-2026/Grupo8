@@ -9,6 +9,7 @@ Uso (desde la carpeta backend):
 """
 import logging
 
+from core.config import exigir_entorno_no_productivo
 from core.database import SessionLocal
 from core.logger import configurar_logging
 from services.usuario_prueba_service import (
@@ -20,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 
 def run() -> None:
+    exigir_entorno_no_productivo("seed_usuario_prueba.py")
     db = SessionLocal()
     try:
         usuario = obtener_o_crear_usuario_prueba(db)

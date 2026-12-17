@@ -8,6 +8,7 @@ import logging
 
 from sqlalchemy import text
 
+from core.config import exigir_entorno_no_productivo
 from core.database import Base, engine
 from core.logger import configurar_logging
 
@@ -15,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 
 def resetear_base() -> None:
+    exigir_entorno_no_productivo("reset_db.py")
     logger.info("Forzando eliminación de toda la base de datos...")
     with engine.connect() as conn:
         # CASCADE borra todas las tablas sin importar las relaciones que tengan

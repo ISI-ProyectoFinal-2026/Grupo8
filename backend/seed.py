@@ -1,5 +1,6 @@
 import logging
 
+from core.config import exigir_entorno_no_productivo
 from core.database import SessionLocal
 from core.logger import configurar_logging
 from models.user import User, RoleEnum
@@ -16,6 +17,7 @@ logger = logging.getLogger(__name__)
 db = SessionLocal()
 
 def run_seed():
+    exigir_entorno_no_productivo("seed.py")
     logger.info("--- Iniciando Seeding ---")
 
     # 1. Limpiar la BD: primero las reservas, que dependen de los usuarios
