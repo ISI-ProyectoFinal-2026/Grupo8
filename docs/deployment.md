@@ -65,20 +65,20 @@ Se usa Neon y no la base gratuita de Render porque esta vence a los 30 días de 
 |---|---|
 | `PYTHON_VERSION` | `3.13` (la que pide el `Pipfile`) |
 | `PYTHONUNBUFFERED` | `1`, para que los registros aparezcan en los logs al momento |
-| `ENVIRONMENT` | `production` (deshabilita los endpoints de prueba) |
+| `ENVIRONMENT` | `production`. Deshabilita los endpoints de prueba, hace que `reset_db.py` y los seeds se nieguen a correr y activa la validación de la configuración al arrancar (ver más abajo). Solo acepta `development`, `production` o `test` |
 | `LOG_LEVEL` | Opcional, `INFO` por defecto. `DEBUG` para investigar un problema, `WARNING` para ver solo avisos y errores |
 | `DATABASE_URL` | Cadena de conexión de Neon |
-| `AUTH_SECRET_KEY` | Texto aleatorio largo, distinto del de desarrollo |
+| `AUTH_SECRET_KEY` | Texto aleatorio de al menos 32 caracteres, distinto del de desarrollo y de `ARREPENTIMIENTO_SECRET_KEY` |
 | `JWT_PRIVATE_KEY` / `VITE_PUBLIC_KEY` | Par de claves ES256 en una sola línea con `\n`, sin comillas |
 | `MERCADOPAGO_ACCESS_TOKEN` / `MERCADOPAGO_PUBLIC_KEY` | Credenciales de prueba de la aplicación (`APP_USR-...`) |
-| `MERCADOPAGO_WEBHOOK_SECRET` | Clave secreta de Tus integraciones > Webhooks |
+| `MERCADOPAGO_WEBHOOK_SECRET` | Clave secreta de Tus integraciones > Webhooks. En producción no puede estar vacía |
 | `RESEND_API_KEY` | Clave de Resend |
 | `CONTACTO_EMAIL_DESTINO` | Correo del camping que recibe los mensajes de la pantalla Contacto. Vacío = el formulario responde 503 |
 | `CONTACTO_EMAIL_REMITENTE` | Remitente de esos correos, por ejemplo `Camping <contacto@tudominio.com>`, de un dominio verificado en Resend. Con `onboarding@resend.dev` (por defecto) Resend solo entrega al correo dueño de la cuenta |
 | `CONTACTO_IP_DESDE_PROXY` | `true` en Render: el límite de envíos toma la IP del visitante de `X-Forwarded-For` |
-| `FRONTEND_URL` | Dirección de Vercel, por ejemplo `https://qamp.vercel.app` |
-| `BACKEND_PUBLIC_URL` | Dirección de Render, por ejemplo `https://qamp-api.onrender.com` |
-| `ARREPENTIMIENTO_SECRET_KEY` | Obligatoria. Texto aleatorio largo, distinto de `AUTH_SECRET_KEY`: firma los enlaces del botón de arrepentimiento. Sin ella el backend no arranca |
+| `FRONTEND_URL` | Dirección de Vercel, por ejemplo `https://qamp.vercel.app`. En producción no puede apuntar a localhost |
+| `BACKEND_PUBLIC_URL` | Dirección de Render, por ejemplo `https://qamp-api.onrender.com`. En producción no puede apuntar a localhost |
+| `ARREPENTIMIENTO_SECRET_KEY` | Obligatoria. Texto aleatorio de al menos 32 caracteres, distinto de `AUTH_SECRET_KEY` y de la clave de `.env.example`: firma los enlaces del botón de arrepentimiento. Sin ella el backend no arranca |
 | `ARREPENTIMIENTO_TOKEN_MINUTOS` | Opcional, `60` por defecto: validez de cada enlace |
 | `ARREPENTIMIENTO_DIAS` | Opcional, `10` por defecto: días corridos del plazo de arrepentimiento (art. 34 de la Ley 24.240) |
 | `AUTH_TOKEN_EXPIRE_MINUTES` | Opcional, `60` por defecto: duración de la sesión de clientes, socios y administradores |
@@ -86,6 +86,16 @@ Se usa Neon y no la base gratuita de Render porque esta vence a los 30 días de 
 | `RESERVA_PENDIENTE_TTL_MINUTES` | Opcional, `10` por defecto: minutos que una reserva pendiente ocupa cupo mientras espera el pago |
 | `CAMPING_TOTAL_CAPACITY`, `CAMPING_PORCENTAJE_BUFFER_OFFLINE`, `MAX_PERSONAS_POR_RESERVA` | Opcionales (`50`, `20` y `10` por defecto). Solo crean la configuración del camping la primera vez; después se cambian desde el panel (Configuración) y estas variables ya no tienen efecto |
 | `CAMPING_DIAS_CANCELACION`, `CAMPING_PORCENTAJE_DEVOLUCION` | Opcionales (`1` y `100` por defecto): reglas de cancelación iniciales. Igual que las anteriores, solo se usan al crear la configuración; después se cambian desde el panel |
+
+Para generar una clave: `python -c "import secrets; print(secrets.token_hex(32))"` (64 caracteres).
+
+**Validación al arrancar (Issue 35.2).** Con `ENVIRONMENT=production`, `core/config.py` impide que el backend arranque si:
+
+* `AUTH_SECRET_KEY` o `ARREPENTIMIENTO_SECRET_KEY` tienen menos de 32 caracteres, son iguales a las de `.env.example` o son iguales entre sí.
+* `MERCADOPAGO_WEBHOOK_SECRET` está vacía.
+* `FRONTEND_URL` o `BACKEND_PUBLIC_URL` apuntan a localhost (`localhost`, `127.x.x.x`, `::1` o `0.0.0.0`).
+
+El error lista todas las variables incorrectas, sin mostrar sus valores, y aparece en los logs de Render. Con `development` o `test` no se valida nada de esto. Como `alembic upgrade head` corre antes que uvicorn, las migraciones se aplican igual aunque el arranque falle. Antes de mergear a `main` hay que revisar estas variables en Render: cada merge redespliega y, con una clave débil, el servicio no levanta.
 
 El resto de las variables de `.env.example` tienen valores por defecto en `core/config.py`.
 
@@ -104,7 +114,7 @@ El resto de las variables de `.env.example` tienen valores por defecto en `core/
 * `PIPENV_DONT_LOAD_ENV=1` evita que `pipenv run` pise `DATABASE_URL` con la del `.env` local.
 * Antes de ejecutarlo se verifica a qué base apunta con `python -c "from core.database import engine; print(engine.url.host)"`.
 
-En producción no se ejecuta el seed de pruebas.
+En producción no se ejecuta el seed de pruebas: `reset_db.py`, `seed.py`, `seed_qr.py` y `seed_usuario_prueba.py` se niegan a correr con `ENVIRONMENT=production`. La guarda mira esa variable, no la base a la que apunta `DATABASE_URL`: al cargar la base publicada desde una PC del equipo, `ENVIRONMENT` tiene que ser `development` en esa terminal.
 
 ## 4. Integraciones de terceros
 

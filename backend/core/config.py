@@ -1,11 +1,52 @@
+import ipaddress
+import sys
+from urllib.parse import urlparse
+
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ENTORNOS_VALIDOS = ("development", "production", "test")
+
+# Con ENVIRONMENT=production las claves de firma tienen que tener al menos este largo
+LARGO_MINIMO_CLAVE = 32
+
+# Claves de ejemplo de backend/.env.example. Son públicas (están en el repositorio), así que en
+# producción no sirven como secreto aunque tengan el largo suficiente. No son claves reales.
+# Si se cambian en .env.example hay que cambiarlas acá: un test lo verifica
+CLAVES_DE_EJEMPLO = frozenset(
+    {
+        "clave_super_secreta_de_desarrollo_qamp_2026!",
+        "clave_de_desarrollo_arrepentimiento_qamp_2026",
+    }
+)
+
+
+def _es_direccion_local(url: str) -> bool:
+    """True si la dirección apunta a esta misma máquina (localhost, 127.x.x.x, ::1, 0.0.0.0)."""
+    valor = url.strip()
+    if "//" not in valor:
+        # Sin esquema ("localhost:8000"), urlparse tomaría "localhost" como esquema y no como host
+        valor = "//" + valor
+    try:
+        host = (urlparse(valor).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return False
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_loopback or ip.is_unspecified
+
 
 class Settings(BaseSettings):
     PROJECT_NAME: str = "API Sistema de Accesos - Grupo 8"
     DATABASE_URL: str
 
-    # "development" (default) | "production". En producción se deshabilitan
-    # los endpoints auxiliares de desarrollo (ej: GET /usuarios/prueba).
+    # "development" (default) | "production" | "test". En producción se deshabilitan los endpoints
+    # auxiliares de desarrollo (ej: GET /usuarios/prueba), los scripts de seed y reseteo se niegan a
+    # correr y el backend no arranca con una configuración insegura (ver validar_produccion)
     ENVIRONMENT: str = "development"
     # Nivel mínimo de los registros: DEBUG, INFO, WARNING, ERROR o CRITICAL
     LOG_LEVEL: str = "INFO"
@@ -92,6 +133,62 @@ class Settings(BaseSettings):
     # sin esto, detrás de un proxy todos los visitantes compartirían el mismo límite
     CONTACTO_IP_DESDE_PROXY: bool = False
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # hide_input_in_errors: si la validación falla, el error no imprime los valores recibidos
+    # (en los registros de Render quedarían las claves y los tokens)
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
+
+    @field_validator("ENVIRONMENT", mode="before")
+    @classmethod
+    def validar_entorno(cls, valor):
+        # Se normaliza ("Production " -> "production"), igual que ya hacía el resto del código con .lower()
+        if isinstance(valor, str):
+            valor = valor.strip().lower()
+        if valor not in ENTORNOS_VALIDOS:
+            raise ValueError(f"ENVIRONMENT tiene que ser uno de: {', '.join(ENTORNOS_VALIDOS)}.")
+        return valor
+
+    @model_validator(mode="after")
+    def validar_produccion(self):
+        """Con ENVIRONMENT=production el backend no arranca si la configuración es insegura.
+        Informa todos los problemas juntos y nombra la variable, nunca su valor."""
+        if self.ENVIRONMENT != "production":
+            return self
+
+        problemas: list[str] = []
+        claves = {
+            "AUTH_SECRET_KEY": self.AUTH_SECRET_KEY.strip(),
+            "ARREPENTIMIENTO_SECRET_KEY": self.ARREPENTIMIENTO_SECRET_KEY.strip(),
+        }
+        for nombre, clave in claves.items():
+            if len(clave) < LARGO_MINIMO_CLAVE:
+                problemas.append(f"{nombre} tiene menos de {LARGO_MINIMO_CLAVE} caracteres.")
+            if clave in CLAVES_DE_EJEMPLO:
+                problemas.append(f"{nombre} es igual a la clave de ejemplo de .env.example.")
+        if claves["AUTH_SECRET_KEY"] == claves["ARREPENTIMIENTO_SECRET_KEY"]:
+            problemas.append("AUTH_SECRET_KEY y ARREPENTIMIENTO_SECRET_KEY no pueden ser iguales.")
+
+        if not self.MERCADOPAGO_WEBHOOK_SECRET.strip():
+            problemas.append("MERCADOPAGO_WEBHOOK_SECRET está vacía: sin ella se rechazan todos los avisos de pago.")
+
+        for nombre in ("FRONTEND_URL", "BACKEND_PUBLIC_URL"):
+            if _es_direccion_local(getattr(self, nombre)):
+                problemas.append(f"{nombre} apunta a localhost: tiene que ser la dirección publicada.")
+
+        if problemas:
+            detalle = "\n".join(f"  - {problema}" for problema in problemas)
+            raise ValueError(
+                "Configuración insegura con ENVIRONMENT=production, el backend no arranca. "
+                f"Corregí estas variables de entorno:\n{detalle}"
+            )
+        return self
 
 settings = Settings()
+
+
+def exigir_entorno_no_productivo(nombre_script: str) -> None:
+    """Corta el script si ENVIRONMENT=production. Se llama antes de abrir cualquier conexión a la base."""
+    if settings.ENVIRONMENT.lower() == "production":
+        sys.exit(
+            f"ERROR: {nombre_script} no se puede ejecutar con ENVIRONMENT=production "
+            "(puede modificar o borrar datos). No se tocó la base de datos."
+        )

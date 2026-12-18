@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime, timedelta
 import qrcode
 
+from core.config import exigir_entorno_no_productivo
 from core.database import SessionLocal
 from core.logger import configurar_logging
 from models.user import User, RoleEnum
@@ -23,6 +24,7 @@ logger = logging.getLogger(__name__)
 db = SessionLocal()
 
 def run_seed_con_qrs():
+    exigir_entorno_no_productivo("seed_qr.py")
     logger.info("--- Iniciando Seeding y Generación de QRs ---")
 
     # 1. Limpiar la BD de hijo a padre: ingresos, después reservas y al final usuarios
