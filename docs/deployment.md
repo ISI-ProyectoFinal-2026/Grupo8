@@ -65,7 +65,7 @@ Se usa Neon y no la base gratuita de Render porque esta vence a los 30 días de 
 |---|---|
 | `PYTHON_VERSION` | `3.13` (la que pide el `Pipfile`) |
 | `PYTHONUNBUFFERED` | `1`, para que los registros aparezcan en los logs al momento |
-| `ENVIRONMENT` | `production`. Deshabilita los endpoints de prueba, hace que `reset_db.py` y los seeds se nieguen a correr y activa la validación de la configuración al arrancar (ver más abajo). Solo acepta `development`, `production` o `test` |
+| `ENVIRONMENT` | `production`. Deshabilita los endpoints de prueba y la documentación de la API (`/docs`, `/redoc` y `/openapi.json` responden 404), hace que `reset_db.py` y los seeds se nieguen a correr y activa la validación de la configuración al arrancar (ver más abajo). Solo acepta `development`, `production` o `test` |
 | `LOG_LEVEL` | Opcional, `INFO` por defecto. `DEBUG` para investigar un problema, `WARNING` para ver solo avisos y errores |
 | `DATABASE_URL` | Cadena de conexión de Neon |
 | `AUTH_SECRET_KEY` | Texto aleatorio de al menos 32 caracteres, distinto del de desarrollo y de `ARREPENTIMIENTO_SECRET_KEY` |
@@ -78,6 +78,7 @@ Se usa Neon y no la base gratuita de Render porque esta vence a los 30 días de 
 | `CONTACTO_IP_DESDE_PROXY` | `true` en Render: el límite de envíos toma la IP del visitante de `X-Forwarded-For` |
 | `FRONTEND_URL` | Dirección de Vercel, por ejemplo `https://qamp.vercel.app`. En producción no puede apuntar a localhost |
 | `BACKEND_PUBLIC_URL` | Dirección de Render, por ejemplo `https://qamp-api.onrender.com`. En producción no puede apuntar a localhost |
+| `CORS_ORIGINS` | Webs que pueden llamar a la API desde el navegador, separadas por coma, sin `/` final y sin `*`, por ejemplo `https://qamp.vercel.app`. En producción no puede estar vacía. Las direcciones de vista previa de Vercel (una por rama) no están permitidas salvo que se agreguen |
 | `ARREPENTIMIENTO_SECRET_KEY` | Obligatoria. Texto aleatorio de al menos 32 caracteres, distinto de `AUTH_SECRET_KEY` y de la clave de `.env.example`: firma los enlaces del botón de arrepentimiento. Sin ella el backend no arranca |
 | `ARREPENTIMIENTO_TOKEN_MINUTOS` | Opcional, `60` por defecto: validez de cada enlace |
 | `ARREPENTIMIENTO_DIAS` | Opcional, `10` por defecto: días corridos del plazo de arrepentimiento (art. 34 de la Ley 24.240) |
@@ -93,9 +94,10 @@ Para generar una clave: `python -c "import secrets; print(secrets.token_hex(32))
 
 * `AUTH_SECRET_KEY` o `ARREPENTIMIENTO_SECRET_KEY` tienen menos de 32 caracteres, son iguales a las de `.env.example` o son iguales entre sí.
 * `MERCADOPAGO_WEBHOOK_SECRET` está vacía.
+* `CORS_ORIGINS` está vacía (Issue 35.4). Con `*` el backend no arranca en ningún entorno.
 * `FRONTEND_URL` o `BACKEND_PUBLIC_URL` apuntan a localhost (`localhost`, `127.x.x.x`, `::1` o `0.0.0.0`).
 
-El error lista todas las variables incorrectas, sin mostrar sus valores, y aparece en los logs de Render. Con `development` o `test` no se valida nada de esto. Como `alembic upgrade head` corre antes que uvicorn, las migraciones se aplican igual aunque el arranque falle. Antes de mergear a `main` hay que revisar estas variables en Render: cada merge redespliega y, con una clave débil, el servicio no levanta.
+El error lista todas las variables incorrectas, sin mostrar sus valores, y aparece en los logs de Render. Con `development` o `test` no se valida nada de esto. Como `alembic upgrade head` corre antes que uvicorn, las migraciones se aplican igual aunque el arranque falle. Antes de mergear a `main` hay que revisar estas variables en Render (con la 35.4, también `CORS_ORIGINS`): cada merge redespliega y, con una clave débil, el servicio no levanta.
 
 El resto de las variables de `.env.example` tienen valores por defecto en `core/config.py`.
 
@@ -106,6 +108,7 @@ El resto de las variables de `.env.example` tienen valores por defecto en `core/
 * **Root Directory:** `frontend/pwa-acceso`. **Framework Preset:** Vite.
 * **Variables de entorno:** `VITE_API_URL` (dirección de Render, sin `/` final), `VITE_PUBLIC_KEY` (la misma clave pública que tiene el backend) y las `VITE_CAMPING_*` con los datos del camping que muestra la web (ver `frontend/pwa-acceso/.env.example`). El teléfono sale de `VITE_CAMPING_TELEFONO` (con código de país, por ejemplo `+54 9 260 412-3456`) y se muestra en el pie y en Contacto como enlace `tel:`; si falta, no aparece. Vite las incorpora al compilar, así que después de cambiarlas hay que volver a desplegar.
 * `vercel.json` reescribe todas las rutas a `index.html`. Sin ese archivo, entrar directo a una ruta como `/pago/exito` (que es a donde vuelve Mercado Pago) da 404.
+* `vercel.json` también agrega las cabeceras de seguridad HTTP a todas las rutas (Issue 35.4, ver la sección 7).
 
 ### 3.4. Datos iniciales
 
@@ -211,3 +214,54 @@ La Issue 31 sumó variables al entorno publicado. Son configuración y no se gua
 | Las tres apps comparten la sesión en el mismo navegador: con la sesión de socio abierta, `/admin/login` muestra "Acceso denegado". | Cerrar sesión antes de entrar con otro rol, o usar una ventana distinta por rol (por ejemplo, incógnito para la web de reservas). |
 | El panel no mostraba el ingreso escaneado mientras la app del guardia ya contaba la ocupación. | Es el funcionamiento sin conexión: el escaneo se guarda en el dispositivo y llega al panel al sincronizar. Desde Estado de sincronización se puede sincronizar a mano. |
 | El backend gratuito se suspende tras 15 minutos sin tráfico. | Abrir `/health` unos minutos antes de una demostración. |
+
+## 7. Seguridad HTTP: CORS, errores y cabeceras (Issue 35.4)
+
+### 7.1. CORS
+
+El backend solo acepta pedidos del navegador desde los orígenes de `CORS_ORIGINS`. Un origen que no está en la lista no recibe `Access-Control-Allow-Origin` y el navegador bloquea la respuesta.
+
+* La variable es una lista separada por comas. Se le sacan los espacios y la barra final a cada origen, y se ignoran los vacíos.
+* Con `*` el backend no arranca. Con `ENVIRONMENT=production` tampoco arranca si la lista está vacía.
+* Local: `CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173` (ya viene en `backend/.env.example`).
+* Pruebas E2E: `e2e/entorno.ts` le pasa `CORS_ORIGINS` con la dirección del frontend de pruebas.
+* Producción: la dirección de Vercel, por ejemplo `https://qamp.vercel.app`.
+
+### 7.2. Documentación de la API
+
+Con `ENVIRONMENT=production`, `/docs`, `/redoc` y `/openapi.json` responden 404. En desarrollo y pruebas siguen disponibles.
+
+### 7.3. Cabeceras de seguridad (Vercel)
+
+`frontend/pwa-acceso/vercel.json` las agrega a todas las rutas:
+
+| Cabecera | Valor | Qué protege |
+|---|---|---|
+| `X-Content-Type-Options` | `nosniff` | Evita que el navegador interprete un archivo como otro tipo |
+| `X-Frame-Options` | `DENY` | Evita que otra web muestre la app dentro de un iframe (clickjacking) |
+| `Referrer-Policy` | `strict-origin-when-cross-origin` | Fuera del sitio solo se envía el origen, no la ruta completa |
+| `Strict-Transport-Security` | `max-age=31536000` | El navegador usa siempre HTTPS. No lleva `includeSubDomains` ni `preload` para no afectar otros subdominios |
+| `Content-Security-Policy-Report-Only` | Ver abajo | Informa en la consola qué recursos no cumplirían la política, sin bloquear nada |
+
+La política de contenido arranca en modo solo informe para no romper el escáner QR, el Service Worker ni el pago con Mercado Pago: permite `blob:` y `mediastream:` para la cámara, `blob:` para los workers, `data:` y `blob:` para imágenes, y los dominios de Mercado Pago para marcos. `connect-src` admite cualquier `https:` porque la dirección del backend no puede escribirse fija en `vercel.json`. Para pasar a bloquear hay que usar la app completa con la consola abierta y, si no aparecen avisos de "Content Security Policy", cambiar el nombre de la cabecera a `Content-Security-Policy` y acotar `connect-src` a la dirección del backend.
+
+### 7.4. Errores de pagos
+
+Un error interno en `POST /api/payments/create` o en `GET /api/payments/reconcile/{reserva_id}` responde 500 con un mensaje genérico. El detalle completo queda en el log del servidor (`logger.exception`).
+
+### 7.5. Título del checkout
+
+`POST /api/payments/create` recibe solo `reserva_id`. El título de la preferencia de Mercado Pago lo arma el servidor con el tipo y la cantidad de personas de la reserva guardada; un `title` enviado por el cliente se ignora.
+
+### 7.6. Verificación
+
+```
+curl -s -D - -o NUL https://TU-BACKEND.onrender.com/health -H "Origin: https://sitio-malicioso.com"
+curl -sI https://TU-APP.vercel.app
+curl -s -o NUL -w "%{http_code}" https://TU-BACKEND.onrender.com/docs
+```
+
+* La primera respuesta no debe incluir `access-control-allow-origin`.
+* La segunda debe mostrar las cinco cabeceras de la sección 7.3.
+* La tercera debe devolver `404`.
+* Repetir la primera con el origen de Vercel debe devolver `access-control-allow-origin` con esa dirección.

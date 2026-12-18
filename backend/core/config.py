@@ -40,6 +40,20 @@ def _es_direccion_local(url: str) -> bool:
     return ip.is_loopback or ip.is_unspecified
 
 
+def parsear_cors_origins(valor: str) -> list[str]:
+    """Convierte CORS_ORIGINS (orígenes separados por coma) en una lista limpia.
+
+    Saca los espacios y la barra final de cada origen (el navegador manda el Origin sin barra, así que
+    "https://qamp.app/" nunca coincidiría) y descarta los vacíos. Un "*" se rechaza: con credenciales
+    habilitadas dejaría que cualquier sitio le pegue a la API.
+    """
+    origenes = [o.strip().rstrip("/") for o in valor.split(",")]
+    origenes = [o for o in origenes if o]
+    if "*" in origenes:
+        raise ValueError("CORS_ORIGINS no admite '*': listá los orígenes permitidos uno por uno.")
+    return origenes
+
+
 class Settings(BaseSettings):
     PROJECT_NAME: str = "API Sistema de Accesos - Grupo 8"
     DATABASE_URL: str
@@ -50,6 +64,11 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
     # Nivel mínimo de los registros: DEBUG, INFO, WARNING, ERROR o CRITICAL
     LOG_LEVEL: str = "INFO"
+
+    # --- CORS (Issue 35.4) ---
+    # Orígenes del frontend que pueden llamar a la API, separados por coma (ej: https://qamp.vercel.app,http://localhost:5173).
+    # Vacío = ningún origen: el navegador bloquea las llamadas desde otras webs. No admite "*"
+    CORS_ORIGINS: str = ""
     
     # --- Autenticación Web (Login) ---
     AUTH_SECRET_KEY: str
@@ -169,6 +188,9 @@ class Settings(BaseSettings):
 
         if not self.MERCADOPAGO_WEBHOOK_SECRET.strip():
             problemas.append("MERCADOPAGO_WEBHOOK_SECRET está vacía: sin ella se rechazan todos los avisos de pago.")
+
+        if not parsear_cors_origins(self.CORS_ORIGINS):
+            problemas.append("CORS_ORIGINS está vacía: ninguna web podría usar la API desde el navegador.")
 
         for nombre in ("FRONTEND_URL", "BACKEND_PUBLIC_URL"):
             if _es_direccion_local(getattr(self, nombre)):

@@ -373,6 +373,8 @@ La integración oficial con Mercado Pago gestiona todo el ciclo financiero en `s
 
 
 * `GET /api/payments/test-user` es un auxiliar de desarrollo y responde 404 con `ENVIRONMENT=production` (Issue 17.3).
+* **Errores sin detalles internos (Issue 35.4):** si falla `POST /api/payments/create` o `GET /api/payments/reconcile/{reserva_id}`, la respuesta 500 lleva un mensaje genérico y la excepción completa se registra en el servidor. Las pruebas están en `tests/test_seguridad_cors_errores.py`.
+* **Título del checkout (Issue 35.4):** `POST /api/payments/create` recibe solo `reserva_id`; el título de la preferencia lo arma el servidor con el tipo y la cantidad de personas de la reserva guardada, así que un título enviado por el cliente se ignora.
 
 
 * **Retorno automático (Issue 21.1):** la preferencia incluye `auto_return: "approved"` solo cuando `FRONTEND_URL` es una dirección publicada (`usa_retorno_automatico()`), porque Mercado Pago no acepta `auto_return` con `back_urls` locales. Con el pago aprobado, Mercado Pago devuelve al cliente a `PagoExito.tsx` sin que tenga que tocar "Volver al sitio". En desarrollo local, las pantallas de resultado se prueban con ese botón.
