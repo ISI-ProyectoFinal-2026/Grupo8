@@ -6,7 +6,7 @@ export interface ReservaPendiente {
   id: string;
   /** Hasta cuándo se puede pagar (ISO, con zona horaria), tal como lo devuelve POST /reservas. */
   vencimiento: string;
-  /** Lo que se ve en el checkout de Mercado Pago. */
+  /** Resumen que se muestra en la pantalla de pago. El checkout de Mercado Pago lo arma el servidor. */
   titulo: string;
 }
 
@@ -62,7 +62,8 @@ export async function crearPago(reserva: ReservaPendiente): Promise<ResultadoPag
   const response = await fetch(`${API_URL}/api/payments/create`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title: reserva.titulo, reserva_id: reserva.id }),
+    // El título del checkout lo arma el servidor con los datos de la reserva
+    body: JSON.stringify({ reserva_id: reserva.id }),
   });
 
   let datos: { init_point?: string; detail?: string } = {};

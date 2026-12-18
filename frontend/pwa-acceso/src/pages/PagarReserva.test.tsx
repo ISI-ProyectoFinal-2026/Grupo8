@@ -100,7 +100,7 @@ describe('Pantalla de pago con plazo (Issue 17.5)', () => {
     await waitFor(() => expect(fetchFalso).toHaveBeenCalledTimes(1));
     const [url, opciones] = fetchFalso.mock.calls[0];
     expect(String(url)).toMatch(/\/api\/payments\/create$/);
-    expect(JSON.parse(opciones.body)).toEqual({ title: RESERVA.titulo, reserva_id: 'r-1' });
+    expect(JSON.parse(opciones.body)).toEqual({ reserva_id: 'r-1' });
   });
 
   it('si el backend responde que el plazo venció, muestra la reserva vencida', async () => {

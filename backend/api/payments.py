@@ -19,6 +19,7 @@ from services.capacity_service import plazo_vencido, vencimiento_pago
 from core.database import get_db
 from core.dependencies import get_current_user
 from models.reserva import Reserva, EstadoPagoEnum, EstadoReservaEnum
+from models.tipo_reserva import TipoReserva
 from models.user import RoleEnum, User
 from schemas.estado_pago import EstadoPagoRetorno, EstadoRetorno, ReservaRetorno
 import uuid
@@ -43,9 +44,23 @@ def _registrar_pagos(db: Session, pagos_mp: list) -> None:
         logger.exception("Error registrando el pago en la tabla pagos")
 
 
+# Mensajes genéricos para el cliente: el detalle técnico del error queda solo en el log del servidor
+ERROR_PAGO_GENERICO = "No pudimos iniciar el pago. Intentá nuevamente en unos minutos."
+ERROR_CONSULTA_MP_GENERICO = "No pudimos consultar el pago en Mercado Pago. Intentá nuevamente en unos minutos."
+
+
 class PaymentRequest(BaseModel):
-    title: str
+    # El título del checkout no se recibe: lo arma el servidor con los datos de la reserva guardada.
+    # Si un cliente viejo todavía manda "title", se ignora
     reserva_id: uuid.UUID
+
+
+def _titulo_checkout(db: Session, reserva: Reserva) -> str:
+    """Título que ve el cliente en Mercado Pago, armado con la reserva real de la base de datos."""
+    tipo = db.get(TipoReserva, reserva.tipo_reserva_id) if reserva.tipo_reserva_id else None
+    nombre = tipo.nombre if tipo else "Reserva"
+    personas = reserva.cantidad_personas
+    return f"{nombre} - {personas} {'persona' if personas == 1 else 'personas'}"
 
 @router.post("/create", summary="Crear preferencia de pago")
 async def create_payment_preference(request: PaymentRequest, db: Session = Depends(get_db)):
@@ -72,7 +87,7 @@ async def create_payment_preference(request: PaymentRequest, db: Session = Depen
     preference_data = {
         "items": [
             {
-                "title": request.title,
+                "title": _titulo_checkout(db, reserva),
                 "quantity": 1,
                 "unit_price": reserva.monto_total,
                 "currency_id": "ARS"
@@ -118,8 +133,9 @@ async def create_payment_preference(request: PaymentRequest, db: Session = Depen
     except HTTPException:
         # No convertir los 400/409 propios en 500
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception(f"Error creando la preferencia de pago de la reserva {reserva.id}")
+        raise HTTPException(status_code=500, detail=ERROR_PAGO_GENERICO)
 
 
 @router.post("/webhook", summary="Recibir notificaciones de Mercado Pago")
@@ -276,11 +292,9 @@ def reconciliar_pago(
                 "message": "No se encontraron pagos aprobados en Mercado Pago para esta reserva."
             }
 
-    except Exception as e:
-        raise HTTPException(
-            status_code=500, 
-            detail=f"Error de red al intentar consultar a Mercado Pago: {str(e)}"
-        )
+    except Exception:
+        logger.exception(f"Error reconciliando el pago de la reserva {reserva_id}")
+        raise HTTPException(status_code=500, detail=ERROR_CONSULTA_MP_GENERICO)
 
 
 # --- Estado del pago al volver de Mercado Pago (sin sesión) ---
