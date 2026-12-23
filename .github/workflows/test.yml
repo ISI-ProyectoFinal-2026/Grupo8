@@ -61,8 +61,8 @@ jobs:
         run: |
           pip install pip-audit
           pipenv requirements --dev > ../requirements-audit.txt
-          pip-audit -r ../requirements-audit.txt --no-deps --disable-pip
-
+          # CVE-2026-137940 (pillow): ignorada hasta que salga la 13.1.0. Afecta a ImageMath, que no se usa
+          pip-audit -r ../requirements-audit.txt --no-deps --disable-pip --ignore-vuln CVE-2026-137940
       - name: Generar claves y configurar variables de entorno
         run: |
           pipenv run python security/generate_keys.py
