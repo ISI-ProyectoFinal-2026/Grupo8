@@ -98,6 +98,8 @@ export function entornoBackend(): Record<string, string> {
     // Alembic usa DATABASE_URL; POSTGRES_DB queda por si se arma la conexión con POSTGRES_*
     POSTGRES_DB: base.nombre,
     FRONTEND_URL: URL_FRONTEND,
+    // CORS estricto (35.4): el backend de pruebas solo acepta al frontend de pruebas
+    CORS_ORIGINS: URL_FRONTEND,
     BACKEND_PUBLIC_URL: URL_BACKEND,
     // Mercado Pago y Resend apuntan a los servicios falsos: nada sale a internet
     MERCADOPAGO_API_URL: URL_SERVICIOS_FALSOS,

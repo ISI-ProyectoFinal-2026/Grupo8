@@ -5,7 +5,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from sqlalchemy import text
 
 from core.database import SessionLocal
-from core.config import settings
+from core.config import parsear_cors_origins, settings
 from core.logger import configurar_logging
 
 from api.reservas import router as reservas_router
@@ -34,63 +34,83 @@ from api.contacto import router as contacto_router
 configurar_logging(settings.LOG_LEVEL)
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title=settings.PROJECT_NAME)
+def create_app() -> FastAPI:
+    """Arma la aplicación leyendo la configuración en este momento (así los tests pueden probar
+    distintos entornos u orígenes permitidos sin reiniciar el proceso)."""
+    en_produccion = settings.ENVIRONMENT.lower() == "production"
 
-# Comprime respuestas mayores a 1000 bytes para no saturar la red móvil del guardia
-app.add_middleware(GZipMiddleware, minimum_size=1000)
+    # En producción no se publica la documentación interactiva ni el esquema OpenAPI: responden 404
+    app = FastAPI(
+        title=settings.PROJECT_NAME,
+        docs_url=None if en_produccion else "/docs",
+        redoc_url=None if en_produccion else "/redoc",
+        openapi_url=None if en_produccion else "/openapi.json",
+    )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+    # Comprime respuestas mayores a 1000 bytes para no saturar la red móvil del guardia
+    app.add_middleware(GZipMiddleware, minimum_size=1000)
 
-app.include_router(reservas_router)
-app.include_router(ingresos_router)
-app.include_router(sincronizacion_router)
-app.include_router(payments_router)
-app.include_router(usuarios_router)
-app.include_router(descuentos_router)
-app.include_router(descuentos_publico_router)
-app.include_router(auth_router)
-app.include_router(socios_router)
-app.include_router(admin_socios_router)
-app.include_router(admin_alertas_router)
-app.include_router(egresos_router)
-app.include_router(ocupacion_router)
-app.include_router(admin_cobros_router)
-app.include_router(admin_ingresos_router)
-app.include_router(admin_esperados_router)
-app.include_router(admin_configuracion_router)
-app.include_router(tipos_reserva_router)
-app.include_router(admin_tipos_reserva_router)
-app.include_router(arrepentimiento_router)
-app.include_router(disponibilidad_router)
-app.include_router(contacto_router)
+    # Solo los orígenes de CORS_ORIGINS reciben Access-Control-Allow-Origin
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=parsear_cors_origins(settings.CORS_ORIGINS),
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
-@app.middleware("http")
-async def log_errors_middleware(request: Request, call_next):
-    """Registra con su traza cualquier error que no manejó ninguna ruta y lo deja seguir."""
-    try:
-        return await call_next(request)
-    except Exception:
-        logger.exception(f"Error no manejado en la ruta {request.url.path}")
-        raise
+    for router in (
+        reservas_router,
+        ingresos_router,
+        sincronizacion_router,
+        payments_router,
+        usuarios_router,
+        descuentos_router,
+        descuentos_publico_router,
+        auth_router,
+        socios_router,
+        admin_socios_router,
+        admin_alertas_router,
+        egresos_router,
+        ocupacion_router,
+        admin_cobros_router,
+        admin_ingresos_router,
+        admin_esperados_router,
+        admin_configuracion_router,
+        tipos_reserva_router,
+        admin_tipos_reserva_router,
+        arrepentimiento_router,
+        disponibilidad_router,
+        contacto_router,
+    ):
+        app.include_router(router)
 
-@app.get("/")
-def root():
-    return {"message": "Bienvenido a la API del Sistema de Accesos - Grupo 8"}
+    @app.middleware("http")
+    async def log_errors_middleware(request: Request, call_next):
+        """Registra con su traza cualquier error que no manejó ninguna ruta y lo deja seguir."""
+        try:
+            return await call_next(request)
+        except Exception:
+            logger.exception(f"Error no manejado en la ruta {request.url.path}")
+            raise
 
-@app.get("/health")
-async def health_check():
-    """Comprueba que la API responde y que llega a PostgreSQL."""
-    try:
-        db = SessionLocal()
-        db.execute(text("SELECT 1"))
-        db.close()
-        return {"status": "ok", "message": "¡El motor de FastAPI está conectado a la BD!"}
-    except Exception as e:
-        logger.error(f"Fallo en conexión a BD: {e}")
-        raise HTTPException(status_code=500, detail="Fallo la conexión a la base de datos")
+    @app.get("/")
+    def root():
+        return {"message": "Bienvenido a la API del Sistema de Accesos - Grupo 8"}
+
+    @app.get("/health")
+    async def health_check():
+        """Comprueba que la API responde y que llega a PostgreSQL."""
+        try:
+            db = SessionLocal()
+            db.execute(text("SELECT 1"))
+            db.close()
+            return {"status": "ok", "message": "¡El motor de FastAPI está conectado a la BD!"}
+        except Exception as e:
+            logger.error(f"Fallo en conexión a BD: {e}")
+            raise HTTPException(status_code=500, detail="Fallo la conexión a la base de datos")
+
+    return app
+
+
+app = create_app()

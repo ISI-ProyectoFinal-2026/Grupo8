@@ -45,6 +45,7 @@ def _configuracion(**cambios) -> Settings:
         "RESEND_API_KEY": "resend-de-prueba",
         "FRONTEND_URL": "https://qamp.vercel.app",
         "BACKEND_PUBLIC_URL": "https://qamp-api.onrender.com",
+        "CORS_ORIGINS": "https://qamp.vercel.app",
     }
     valores.update(cambios)
     # _env_file=None: no se lee el .env de quien corre el test

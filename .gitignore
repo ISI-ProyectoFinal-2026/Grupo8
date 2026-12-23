@@ -26,3 +26,8 @@ backend/qrs_generados/
 
 # Log del backend durante las pruebas de carga (Issue 32.4)
 backend/carga_uvicorn.log
+
+# Artefactos de pruebas locales (Issue 35.4): se generan al correr pytest --cov y generar_qr_test.py
+backend/.coverage
+backend/.coverage.*
+backend/qr_test_acceso.png
