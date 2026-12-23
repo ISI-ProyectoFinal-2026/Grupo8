@@ -40,7 +40,13 @@ export default defineConfig({
     video: 'retain-on-failure',
   },
 
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  // Cada navegador se corre por separado (--project): juntos compartirían la misma base
+  // y el segundo arrancaría con los contadores ya movidos
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
+    { name: 'edge', use: { ...devices['Desktop Edge'], channel: 'msedge' } },
+  ],
 
   // Playwright levanta cada servidor, espera a que su URL responda y los apaga al terminar.
   // No se reutilizan servidores ya encendidos: cada corrida arranca con la base recién preparada

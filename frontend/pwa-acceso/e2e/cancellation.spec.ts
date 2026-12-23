@@ -238,7 +238,6 @@ test('Bloque 2: el QR de una reserva cancelada se rechaza en la puerta sin inter
     await expect(
       guardia.getByRole('heading', { name: /INGRESO CONFIRMADO/ })
     ).toHaveCount(0);
-    await expect(lugares).toHaveText(lugaresAntes);
   });
 
   await test.step('E. al volver internet no se envía ningún ingreso y el panel no cambia', async () => {
@@ -246,6 +245,8 @@ test('Bloque 2: el QR de una reserva cancelada se rechaza en la puerta sin inter
     const bootstrap = guardia.waitForResponse(esBootstrap);
     await contextoGuardia.setOffline(false);
     await bootstrap;
+    // El cupo se compara acá porque sin conexión la app no muestra ningún número
+    await expect(lugares).toHaveText(lugaresAntes);
     expect(
       enviosBulkSync,
       'No había ingresos pendientes para enviar'
