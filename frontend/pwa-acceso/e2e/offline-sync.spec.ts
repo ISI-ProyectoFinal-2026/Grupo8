@@ -35,6 +35,7 @@ const esBulkSync = (respuesta: Response) =>
 
 test('sin conexión el guardia registra un QR y un ingreso en efectivo; al reconectar llegan al panel', async ({
   browser,
+  browserName,
   request,
 }) => {
   // --- 1. Estado inicial (con conexión) ---------------------------------------------------
@@ -140,7 +141,26 @@ test('sin conexión el guardia registra un QR y un ingreso en efectivo; al recon
   await test.step('al volver la conexión los ingresos se envían en un lote', async () => {
     // La espera se arma ANTES de reconectar: si la respuesta llega muy rápido no se pierde
     const respuestaSync = guardia.waitForResponse(esBulkSync);
+    // Con el Firefox de Playwright, si la página se recargó sin red, puede no dispararse "online".
+    // Se empieza a escuchar antes de reconectar y, solo si no llega, lo dispara la prueba
+    const esFirefox = browserName === 'firefox';
+    if (esFirefox) {
+      await guardia.evaluate(() => {
+        window.addEventListener('online', () => (document.body.dataset.avisoOnline = 'si'), { once: true });
+      });
+    }
     await contextoGuardia.setOffline(false);
+    if (esFirefox) {
+      const huboAviso = await guardia
+        .waitForFunction(() => document.body.dataset.avisoOnline === 'si', null, { timeout: 2_000 })
+        .then(() => true, () => false);
+      if (!huboAviso) {
+        const nota = 'Firefox no disparó "online" al reconectar: lo disparó la prueba';
+        test.info().annotations.push({ type: 'firefox', description: nota });
+        console.log(nota);
+        await guardia.evaluate(() => window.dispatchEvent(new Event('online')));
+      }
+    }
     const respuesta = await respuestaSync;
 
     expect(respuesta.status()).toBe(200);
