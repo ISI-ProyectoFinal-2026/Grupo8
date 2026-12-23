@@ -10,10 +10,13 @@
     "lint:a11y": "eslint -c eslint.a11y.config.js src",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:e2e": "playwright test",
+    "test:e2e": "playwright test --project=chromium",
+    "test:e2e:firefox": "playwright test --project=firefox",
+    "test:e2e:edge": "playwright test --project=edge",
     "test:e2e:ui": "playwright test --ui",
     "test:e2e:informe": "playwright show-report",
     "e2e:instalar": "playwright install --with-deps chromium",
+    "e2e:instalar:firefox": "playwright install --with-deps firefox",
     "typecheck:e2e": "tsc -p e2e/tsconfig.json"
   },
   "dependencies": {

@@ -310,6 +310,36 @@ Ese comando:
 
 Los puertos son distintos a los de desarrollo (8000 y 5173), así que se puede correr con el entorno de desarrollo encendido.
 
+#### Firefox y Microsoft Edge (RNF-12)
+
+`npm run test:e2e` corre solo en Chromium. Para los otros navegadores, desde `frontend/pwa-acceso`:
+
+```bash
+npm run e2e:instalar:firefox   # una sola vez
+npm run test:e2e:firefox
+npm run test:e2e:edge
+```
+
+Edge usa el que ya está instalado en Windows. En Linux hay que instalarlo antes con `npx playwright install msedge`.
+
+Cada navegador se corre aparte y de a uno: los puertos son fijos y todas las pruebas comparten la base, que se prepara al arrancar cada corrida. Por eso no conviene usar `npx playwright test` sin `--project`, que corre los tres navegadores seguidos sobre la misma base.
+
+Para guardar los resultados como evidencia, en PowerShell:
+
+```powershell
+$env:PLAYWRIGHT_HTML_OPEN="never"
+
+$env:PLAYWRIGHT_JSON_OUTPUT_NAME="resultados-firefox.json"
+$env:PLAYWRIGHT_HTML_OUTPUT_DIR="playwright-report-firefox"
+npx playwright test --project=firefox --reporter="json,list,html"
+
+$env:PLAYWRIGHT_JSON_OUTPUT_NAME="resultados-edge.json"
+$env:PLAYWRIGHT_HTML_OUTPUT_DIR="playwright-report-edge"
+npx playwright test --project=edge --reporter="json,list,html"
+```
+
+Cada informe queda en su carpeta (se abre con `npx playwright show-report playwright-report-firefox`). Los JSON y esas carpetas no se suben al repositorio.
+
 Otros comandos útiles:
 
 | Comando | Para qué sirve |

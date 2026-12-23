@@ -21,7 +21,6 @@ import { LOGIN, iniciarSesion } from './helpers/sesion';
 
 const PERSONAS_RESERVA = ['Carla Offline', 'Dario Offline'];
 const MANUAL = {
-  dni: '30111222',
   nombre: 'Elena Efectivo',
   acompanantes: 1,
   monto: 3500,
@@ -97,7 +96,7 @@ test('sin conexión el guardia registra un QR y un ingreso en efectivo; al recon
     await barra.getByRole('link', { name: 'Registro manual' }).click();
     await expect(guardia).toHaveURL(/\/acceso\/manual$/);
     await expect(barra.getByRole('link', { name: 'Registro manual' })).toHaveAttribute('aria-current', 'page');
-    await guardia.getByLabel('DNI / Pasaporte').fill(MANUAL.dni);
+    // Sin reserva el DNI no se pide (solo si el titular es socio), así que no se completa
     await guardia.getByLabel('Nombre completo').fill(MANUAL.nombre);
     await guardia.getByLabel('Acompañantes').fill(String(MANUAL.acompanantes));
     await guardia
